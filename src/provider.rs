@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::ValueEnum;
 use serde_json::Value;
 
-use crate::agy::Agy;
+use crate::agy::{Agy, AgyConfig};
 use crate::claude::Claude;
 use crate::codex::Codex;
 use crate::http::Http;
@@ -80,10 +80,10 @@ pub trait Provider {
 }
 
 /// Returns the provider for `tool` rooted at the user's home directory.
-pub fn provider_for(tool: Tool, home: &Path) -> Box<dyn Provider> {
+pub fn provider_for(tool: Tool, home: &Path, agy: AgyConfig) -> Box<dyn Provider> {
     match tool {
         Tool::Claude => Box::new(Claude::new(home)),
         Tool::Codex => Box::new(Codex::new(home)),
-        Tool::Agy => Box::new(Agy::new(home)),
+        Tool::Agy => Box::new(Agy::new(home, agy)),
     }
 }

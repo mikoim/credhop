@@ -84,13 +84,13 @@ impl Row {
 
 impl Ctx {
     fn provider(&self, tool: Tool) -> Box<dyn Provider> {
-        provider_for(tool, &self.home)
+        provider_for(tool, &self.home, self.agy)
     }
 
-    /// Whether credhop may ask the servers about the accounts of `tool`;
-    /// never for agy yet.
+    /// Whether credhop may ask the servers about the accounts of `tool`: for
+    /// agy only once the user allows it, since credhop then acts as agy.
     fn may_query(&self, tool: Tool) -> bool {
-        tool != Tool::Agy
+        tool != Tool::Agy || self.agy.api
     }
 
     /// Warns, for agy, that switching has no effect while agy uses the OS keyring.
@@ -949,6 +949,10 @@ pub fn auto_step(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<()> {
+    // A watch could only repeat this: the environment is read once.
+    if !ctx.may_query(tool) {
+        bail!(API_OFF);
+    }
     let time = format_rfc3339(now);
     let mut lines = Vec::new();
     let result = auto(ctx, http, tool, threshold, now, &mut lines);
@@ -966,16 +970,33 @@ pub fn auto_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agy::OAuthClient;
     use serde_json::json;
     use std::fs;
     use tempfile::TempDir;
+
+    fn agy_version() -> Result<String> {
+        Ok("1.5.18".to_owned())
+    }
+
+    fn agy_client() -> Result<OAuthClient> {
+        Ok(OAuthClient {
+            id: "agy-client-id".to_owned(),
+            secret: "agy-client-secret".to_owned(),
+        })
+    }
 
     fn setup() -> (TempDir, Ctx) {
         let home = TempDir::new().unwrap();
         let ctx = Ctx {
             store: Store::new(home.path().join("data")),
             home: home.path().to_path_buf(),
-            agy: AgyConfig { file_storage: true },
+            agy: AgyConfig {
+                file_storage: true,
+                api: false,
+                version: agy_version,
+                client: agy_client,
+            },
         };
         (home, ctx)
     }
@@ -2399,6 +2420,71 @@ mod tests {
         assert!(http.requests().is_empty());
     }
 
+    #[test]
+    fn usage_asks_google_as_agy_once_allowed_and_refreshes_expired_profiles() {
+        let (_home, mut ctx) = setup();
+        ctx.agy.api = true;
+        login_agy(&ctx, "bob", "b1", NOW - 10);
+        save(&ctx, Tool::Agy, "personal", false, &mut Vec::new()).unwrap();
+        login_agy(&ctx, "alice", "a1", NOW + 3600);
+        save(&ctx, Tool::Agy, "work", false, &mut Vec::new()).unwrap();
+        let http = FakeHttp::new(|request| {
+            let gemini_left = match request.header("Authorization") {
+                _ if request.url == "https://oauth2.googleapis.com/token" => {
+                    return Ok(json!({"access_token": "b2", "expires_in": 3599}));
+                }
+                _ if request.url.ends_with(":loadCodeAssist") => {
+                    return Ok(json!({"cloudaicompanionProject": "aicode-consumers"}));
+                }
+                Some("Bearer a1") => 0.5,
+                Some("Bearer b2") => 1.0,
+                _ => return Err(401),
+            };
+            Ok(
+                json!({"groups": [{"displayName": "Gemini Models", "buckets": [
+                    {"window": "5h", "remainingFraction": gemini_left},
+                ]}]}),
+            )
+        });
+        let mut out = Vec::new();
+
+        usage(
+            &ctx,
+            &http,
+            Some(Tool::Agy),
+            None,
+            NOW,
+            Format::Json,
+            &mut out,
+        )
+        .unwrap();
+
+        let row = |name: &str, user: &str, live: bool, used: f64| {
+            json!({
+                "tool": "agy",
+                "name": name,
+                "account": format!("{user}@gmail.com"),
+                "live": live,
+                "windows": [{"label": "5h Gemini", "used_percent": used, "resets_at": null}],
+                "login_expires_at": null,
+                "error": null,
+            })
+        };
+        assert_eq!(
+            json_output(out),
+            json!([
+                row("personal", "bob", false, 0.0),
+                row("work", "alice", true, 50.0)
+            ])
+        );
+        let saved = ctx
+            .store
+            .load_profile(Tool::Agy, "personal")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved["token"]["access_token"], "b2");
+    }
+
     /// Logs in to Claude as alice, saved as `work`, next to the saved
     /// profiles `personal` of bob and `team` of carol.
     fn claude_accounts(ctx: &Ctx) {
@@ -2424,6 +2510,20 @@ mod tests {
 
     const SWITCHED_TO_TEAM: &str = "Switched claude to 'team' (carol@example.com). \
         Running claude sessions switch to it on their next request.\n";
+
+    #[test]
+    fn auto_watch_stops_at_once_while_agy_usage_is_off() {
+        let (_home, ctx) = setup();
+        let http = FakeHttp::new(|_| Err(500));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+
+        let result = auto_step(&ctx, &http, Tool::Agy, 10, NOW, &mut out, &mut err);
+
+        assert_eq!(result.unwrap_err().to_string(), API_OFF);
+        assert!(out.is_empty(), "{out:?}");
+        assert!(err.is_empty(), "{err:?}");
+        assert!(http.requests().is_empty());
+    }
 
     #[test]
     fn auto_keeps_an_account_above_the_threshold_without_asking_about_the_others() {

@@ -47,7 +47,7 @@ Check how much of the subscription usage limits is left, for every account
 or for one:
 
 ```sh
-credhop usage                # every Claude Code and Codex account
+credhop usage                # every account (agy only with CREDHOP_AGY_API=1)
 credhop usage claude         # every Claude Code account
 credhop usage claude work    # one account
 ```
@@ -103,7 +103,31 @@ credhop save agy home
 Until it is set, `save`, `use` and `logout` warn that switching agy has no
 effect.
 
-`usage` and `auto` do not support agy.
+`usage` and `auto` are off for agy until you set `CREDHOP_AGY_API=1`. While
+they are off, `credhop usage` leaves agy out, and `credhop usage agy` and
+`credhop auto agy` fail without contacting Google. Set it only if you accept
+what credhop then does: it calls Google's undocumented API the way agy does,
+refreshing tokens with agy's OAuth client and sending the User-Agent
+`antigravity/cli/<version>`, where `<version>` comes from `agy --version`
+on your `PATH`. Google may change or block this at any time, and it may be
+against Google's terms of service.
+
+credhop does not ship agy's OAuth client, which it needs to refresh the
+tokens of agy profiles. Set `CREDHOP_AGY_CLIENT_ID` and
+`CREDHOP_AGY_CLIENT_SECRET` to the client ID and secret that agy ships in
+its binary. Without them, `usage` and `auto` cannot read an agy profile
+whose access token has expired. The account you are logged in to needs
+neither, as credhop never refreshes its tokens.
+
+agy has two groups of models, each with a 5-hour and a weekly limit:
+`5h Gemini`, `7d Gemini`, `5h Claude and GPT` and `7d Claude and GPT`.
+`auto agy` switches when any of them runs low, even in a group you do not
+use. Google leaves out the Gemini limits for a User-Agent without a version,
+so an outdated agy may lose them too; update agy if they are missing.
+
+An agy access token lasts an hour, and credhop never refreshes the live one,
+so the account you are logged in to shows `access token expired` unless agy
+ran within the hour.
 
 ## Switching automatically
 
@@ -139,7 +163,7 @@ and tried again after the interval. As with `usage`, the live credentials
 are never refreshed, so the check fails while their access token is expired
 and no tool is running to refresh it.
 
-Running Codex sessions keep the old account after a switch (see
+Running Codex and agy sessions need a restart after a switch (see
 [Caveats](#caveats)), so `auto` suits Claude Code best.
 
 ## JSON output
@@ -247,7 +271,9 @@ the profile.
 
 `credhop usage` asks the servers the tools use: `api.anthropic.com` and
 `platform.claude.com` for Claude Code, `chatgpt.com` and `auth.openai.com`
-for Codex. When the access token of a saved profile has expired, it
+for Codex, and, once `CREDHOP_AGY_API=1` allows it,
+`daily-cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` for agy.
+When the access token of a saved profile has expired, it
 refreshes the tokens and saves them back to the profile, as the tools do.
 It never refreshes the live credentials of the account you are logged in
 to; if they have expired, start the tool once.
