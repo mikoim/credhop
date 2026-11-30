@@ -7,6 +7,7 @@ use std::thread;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
+use crate::agy::{API_OFF, AgyConfig, KEYRING_WARNING};
 use crate::http::{Http, StatusError};
 use crate::provider::{Provider, Tool, provider_for};
 use crate::store::Store;
@@ -20,6 +21,8 @@ const UNSAVED: &str = "(unsaved)";
 pub struct Ctx {
     pub store: Store,
     pub home: PathBuf,
+    /// What the environment says about agy.
+    pub agy: AgyConfig,
 }
 
 /// How `list`, `status` and `usage` print what they found.
@@ -82,6 +85,20 @@ impl Row {
 impl Ctx {
     fn provider(&self, tool: Tool) -> Box<dyn Provider> {
         provider_for(tool, &self.home)
+    }
+
+    /// Whether credhop may ask the servers about the accounts of `tool`;
+    /// never for agy yet.
+    fn may_query(&self, tool: Tool) -> bool {
+        tool != Tool::Agy
+    }
+
+    /// Warns, for agy, that switching has no effect while agy uses the OS keyring.
+    fn warn_about_agy_storage(&self, tool: Tool, out: &mut dyn Write) -> Result<()> {
+        if tool == Tool::Agy && !self.agy.file_storage {
+            writeln!(out, "Warning: {KEYRING_WARNING}")?;
+        }
+        Ok(())
     }
 
     /// Name of the saved profile holding the same account as `snapshot`.
@@ -310,12 +327,14 @@ impl Ctx {
             .with_context(|| format!("profile '{tool}/{name}' not found"))?;
         provider.write_live(&target)?;
         // Claude Code rereads the files before each request; Codex keeps the
-        // account it started with, also in the daemon that outlives its sessions.
+        // account it started with, also in the daemon that outlives its sessions;
+        // a running agy may write its old tokens back.
         let apply = match tool {
             Tool::Claude => "Running claude sessions switch to it on their next request.",
             Tool::Codex => {
                 "To apply, run `codex app-server daemon stop` and restart running codex sessions."
             }
+            Tool::Agy => "To apply, restart running agy sessions.",
         };
         writeln!(
             out,
@@ -518,6 +537,7 @@ fn login_step(tool: Tool) -> &'static str {
     match tool {
         Tool::Claude => "Start claude and run /login",
         Tool::Codex => "Run `codex login`",
+        Tool::Agy => "Run agy and sign in",
     }
 }
 
@@ -613,6 +633,7 @@ pub fn list(ctx: &Ctx, now: i64, format: Format, out: &mut dyn Write) -> Result<
 }
 
 pub fn save(ctx: &Ctx, tool: Tool, name: &str, force: bool, out: &mut dyn Write) -> Result<()> {
+    ctx.warn_about_agy_storage(tool, out)?;
     let _lock = ctx.store.lock()?;
     let exists = ctx.store.load_profile(tool, name)?.is_some();
     let provider = ctx.provider(tool);
@@ -652,6 +673,7 @@ pub fn use_profile(
     now: i64,
     out: &mut dyn Write,
 ) -> Result<()> {
+    ctx.warn_about_agy_storage(tool, out)?;
     let _lock = ctx.store.lock()?;
     ctx.switch(tool, name, force, now, out)
 }
@@ -659,6 +681,7 @@ pub fn use_profile(
 /// Logs out locally so the next login can add a new account without losing
 /// the rotated tokens of the current one.
 pub fn logout(ctx: &Ctx, tool: Tool, force: bool, out: &mut dyn Write) -> Result<()> {
+    ctx.warn_about_agy_storage(tool, out)?;
     let _lock = ctx.store.lock()?;
     let provider = ctx.provider(tool);
     let _live_lock = provider.lock_live()?;
@@ -757,12 +780,19 @@ pub fn usage(
     format: Format,
     out: &mut dyn Write,
 ) -> Result<()> {
+    let tools: Vec<Tool> = match tool {
+        Some(tool) if !ctx.may_query(tool) => bail!(API_OFF),
+        Some(tool) => vec![tool],
+        None => Tool::ALL
+            .into_iter()
+            .filter(|&tool| ctx.may_query(tool))
+            .collect(),
+    };
     // Refresh tokens work once: without the lock, two runs at the same time
     // could refresh a profile with the same token and break it.
     let _lock = ctx.store.lock()?;
-    let tools = tool.as_ref().map_or(&Tool::ALL[..], std::slice::from_ref);
     let mut rows = Vec::new();
-    for &tool in tools {
+    for &tool in &tools {
         rows.extend(ctx.usage_rows(tool, name)?);
     }
     let outcomes = ctx.fetch_usages(&rows, http, now);
@@ -800,7 +830,7 @@ pub fn usage(
         });
         write_json(rows.collect(), out)?;
     } else {
-        for &tool in tools {
+        for &tool in &tools {
             writeln!(out, "{tool}")?;
             let lines: Vec<_> = lines
                 .clone()
@@ -831,6 +861,9 @@ pub fn auto(
     now: i64,
     out: &mut dyn Write,
 ) -> Result<()> {
+    if !ctx.may_query(tool) {
+        bail!(API_OFF);
+    }
     // Held from the check to the switch, so another credhop cannot switch in
     // between, and for the reason `usage` holds it.
     let _lock = ctx.store.lock()?;
@@ -942,6 +975,7 @@ mod tests {
         let ctx = Ctx {
             store: Store::new(home.path().join("data")),
             home: home.path().to_path_buf(),
+            agy: AgyConfig { file_storage: true },
         };
         (home, ctx)
     }
@@ -963,6 +997,24 @@ mod tests {
             "oauthAccount": {"accountUuid": user, "emailAddress": format!("{user}@example.com")},
         });
         fs::write(ctx.home.join(".claude.json"), config.to_string()).unwrap();
+    }
+
+    /// Simulates agy being logged in as `user` with access token `token`.
+    fn login_agy(ctx: &Ctx, user: &str, token: &str, expires_at: i64) {
+        let dir = ctx.home.join(".gemini/antigravity-cli");
+        fs::create_dir_all(&dir).unwrap();
+        let file = json!({
+            "token": {
+                "access_token": token,
+                "token_type": "Bearer",
+                "refresh_token": format!("refresh-{token}"),
+                "expiry": format_rfc3339(expires_at),
+                "expires_in": 3599,
+            },
+            "auth_method": "consumer",
+            "id_token_email": format!("{user}@gmail.com"),
+        });
+        fs::write(dir.join("antigravity-oauth-token"), file.to_string()).unwrap();
     }
 
     /// Pairs the live Claude tokens with the account of `user`, as Claude Code
@@ -1183,6 +1235,64 @@ mod tests {
             "Switched codex to 'api' (API key (****abcd)). To apply, run \
              `codex app-server daemon stop` and restart running codex sessions.\n"
         );
+    }
+
+    #[test]
+    fn use_tells_to_restart_running_agy_sessions() {
+        let (_home, ctx) = setup();
+        login_agy(&ctx, "alice", "a1", NOW + 3600);
+        save(&ctx, Tool::Agy, "work", false, &mut Vec::new()).unwrap();
+
+        let out = output(|out| use_profile(&ctx, Tool::Agy, "work", false, NOW, out));
+
+        assert_eq!(
+            out,
+            "Switched agy to 'work' (alice@gmail.com). To apply, restart running agy sessions.\n"
+        );
+    }
+
+    #[test]
+    fn logout_tells_how_to_sign_in_to_agy() {
+        let (_home, ctx) = setup();
+        login_agy(&ctx, "alice", "a1", NOW + 3600);
+        save(&ctx, Tool::Agy, "work", false, &mut Vec::new()).unwrap();
+
+        let out = output(|out| logout(&ctx, Tool::Agy, false, out));
+
+        assert_eq!(
+            out,
+            "Logged out of agy; credentials saved to 'work'\n\
+             Run agy and sign in, then run `credhop save agy <name>` to add a profile.\n"
+        );
+        assert!(
+            !ctx.home
+                .join(".gemini/antigravity-cli/antigravity-oauth-token")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn agy_commands_warn_while_agy_keeps_its_login_in_the_keyring() {
+        let (_home, mut ctx) = setup();
+        ctx.agy.file_storage = false;
+        login_agy(&ctx, "alice", "a1", NOW + 3600);
+        login_claude(&ctx, "bob", "b1");
+        let warning = "Warning: AGY_CLI_FORCE_FILE_TOKEN_STORAGE is not set, so agy keeps its \
+            login in the OS keyring, which credhop does not switch. Set it to 1 and sign in \
+            to agy again.\n";
+
+        let saved = output(|out| save(&ctx, Tool::Agy, "work", false, out));
+        let switched = output(|out| use_profile(&ctx, Tool::Agy, "work", false, NOW, out));
+        let logged_out = output(|out| logout(&ctx, Tool::Agy, false, out));
+        let claude = output(|out| save(&ctx, Tool::Claude, "personal", false, out));
+
+        assert_eq!(
+            saved,
+            format!("{warning}Saved agy profile 'work' (alice@gmail.com)\n")
+        );
+        assert!(switched.starts_with(warning), "{switched}");
+        assert!(logged_out.starts_with(warning), "{logged_out}");
+        assert!(!claude.contains("Warning"), "{claude}");
     }
 
     #[test]
@@ -1490,11 +1600,11 @@ mod tests {
 
         assert_eq!(
             output(|out| list(&ctx, NOW, Format::Text, out)),
-            "claude\n* personal         bob@example.com\n  work             alice@example.com\ncodex\n  (no profiles)\n",
+            "claude\n* personal         bob@example.com\n  work             alice@example.com\ncodex\n  (no profiles)\nagy\n  (no profiles)\n",
         );
         assert_eq!(
             output(|out| status(&ctx, Format::Text, out)),
-            "claude  personal (bob@example.com)\ncodex   not logged in\n",
+            "claude  personal (bob@example.com)\ncodex   not logged in\nagy     not logged in\n",
         );
 
         login_claude(&ctx, "carol", "c1");
@@ -1515,7 +1625,7 @@ mod tests {
 
         assert_eq!(
             output(|out| list(&ctx, NOW, Format::Text, out)),
-            "claude\n  personal         bob@example.com\n* work             alice@example.com\ncodex\n  (no profiles)\n",
+            "claude\n  personal         bob@example.com\n* work             alice@example.com\ncodex\n  (no profiles)\nagy\n  (no profiles)\n",
         );
 
         login_claude(&ctx, "carol", "c1");
@@ -1540,6 +1650,8 @@ mod tests {
                 "  work             alice@example.com  login expires in 24d11h\n",
                 "codex\n",
                 "  (no profiles)\n",
+                "agy\n",
+                "  (no profiles)\n",
             )
         );
     }
@@ -1554,7 +1666,7 @@ mod tests {
 
         assert_eq!(
             output(|out| list(&ctx, NOW, Format::Text, out)),
-            "claude\n* work             alice@example.com  login expires in 3d0h\ncodex\n  (no profiles)\n"
+            "claude\n* work             alice@example.com  login expires in 3d0h\ncodex\n  (no profiles)\nagy\n  (no profiles)\n"
         );
     }
 
@@ -2125,6 +2237,7 @@ mod tests {
                     "account": "alice@example.com",
                 },
                 {"tool": "codex", "logged_in": false, "profile": null, "account": null},
+                {"tool": "agy", "logged_in": false, "profile": null, "account": null},
             ])
         );
     }
@@ -2255,6 +2368,35 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(err.to_string(), "profile 'claude/nope' not found");
+    }
+
+    #[test]
+    fn usage_and_auto_leave_agy_alone_until_its_api_is_allowed() {
+        let (_home, ctx) = setup();
+        login_agy(&ctx, "alice", "a1", NOW + 3600);
+        save(&ctx, Tool::Agy, "work", false, &mut Vec::new()).unwrap();
+        let http = FakeHttp::new(|_| Err(500));
+
+        assert_eq!(
+            output(|out| usage(&ctx, &http, None, None, NOW, Format::Text, out)),
+            "claude\n  (no profiles)\ncodex\n  (no profiles)\n"
+        );
+        for name in [None, Some("work")] {
+            let err = usage(
+                &ctx,
+                &http,
+                Some(Tool::Agy),
+                name,
+                NOW,
+                Format::Text,
+                &mut Vec::new(),
+            )
+            .unwrap_err();
+            assert_eq!(err.to_string(), API_OFF);
+        }
+        let err = auto(&ctx, &http, Tool::Agy, 10, NOW, &mut Vec::new()).unwrap_err();
+        assert_eq!(err.to_string(), API_OFF);
+        assert!(http.requests().is_empty());
     }
 
     /// Logs in to Claude as alice, saved as `work`, next to the saved

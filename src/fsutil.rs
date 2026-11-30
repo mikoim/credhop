@@ -140,7 +140,7 @@ fn failure_hint(path: &Path, e: &io::Error) -> &'static str {
             " (the file is read-only)"
         }
         Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION) => {
-            " (quit Claude Code and Codex, then try again)"
+            " (quit Claude Code, Codex and agy, then try again)"
         }
         _ => "",
     }
@@ -387,7 +387,7 @@ mod tests {
 
         assert!(
             err.to_string()
-                .ends_with(" (quit Claude Code and Codex, then try again)"),
+                .ends_with(" (quit Claude Code, Codex and agy, then try again)"),
             "{err:#}"
         );
         assert!(!dir.path().join(".a.json.credhop-tmp").exists());
@@ -453,7 +453,7 @@ mod tests {
         drop(open);
         assert!(
             err.to_string()
-                .ends_with(" (quit Claude Code and Codex, then try again)"),
+                .ends_with(" (quit Claude Code, Codex and agy, then try again)"),
             "{err:#}"
         );
         assert!(path.exists());

@@ -7,6 +7,7 @@ use anyhow::Result;
 use clap::ValueEnum;
 use serde_json::Value;
 
+use crate::agy::Agy;
 use crate::claude::Claude;
 use crate::codex::Codex;
 use crate::http::Http;
@@ -24,15 +25,18 @@ pub enum Tool {
     Claude,
     /// Codex
     Codex,
+    /// Antigravity CLI
+    Agy,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 2] = [Tool::Claude, Tool::Codex];
+    pub const ALL: [Tool; 3] = [Tool::Claude, Tool::Codex, Tool::Agy];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Tool::Claude => "claude",
             Tool::Codex => "codex",
+            Tool::Agy => "agy",
         }
     }
 }
@@ -80,5 +84,6 @@ pub fn provider_for(tool: Tool, home: &Path) -> Box<dyn Provider> {
     match tool {
         Tool::Claude => Box::new(Claude::new(home)),
         Tool::Codex => Box::new(Codex::new(home)),
+        Tool::Agy => Box::new(Agy::new(home)),
     }
 }

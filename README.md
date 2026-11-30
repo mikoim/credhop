@@ -1,7 +1,8 @@
 # credhop
 
-Switch the login credentials of [Claude Code](https://claude.com/claude-code) and
-[Codex](https://github.com/openai/codex) between saved profiles.
+Switch the login credentials of [Claude Code](https://claude.com/claude-code),
+[Codex](https://github.com/openai/codex) and the
+[Antigravity CLI](https://antigravity.google) (`agy`) between saved profiles.
 
 Works on Linux and Windows.
 
@@ -23,6 +24,9 @@ credhop save claude work
 
 codex login     # log in as your personal account
 credhop save codex personal
+
+agy             # sign in (see "Antigravity CLI" below first)
+credhop save agy home
 ```
 
 Switch, list and inspect:
@@ -31,6 +35,7 @@ Switch, list and inspect:
 credhop list                 # list saved profiles (* = logged in)
 credhop use claude work      # switch Claude Code to "work"
 credhop use codex personal   # switch Codex to "personal"
+credhop use agy home         # switch the Antigravity CLI to "home"
 credhop status               # show the current account of each tool
 credhop rename claude work main
 credhop remove codex personal
@@ -42,7 +47,7 @@ Check how much of the subscription usage limits is left, for every account
 or for one:
 
 ```sh
-credhop usage                # every account of every tool
+credhop usage                # every Claude Code and Codex account
 credhop usage claude         # every Claude Code account
 credhop usage claude work    # one account
 ```
@@ -68,7 +73,7 @@ has expired, `usage` no longer asks the server about it: log in to the
 account again and run `credhop save claude <name> --force`. `use` still
 switches to a profile whose login has expired, with a warning: log in again
 from there, and the next `use` or `logout` saves the new login to the
-profile. Codex does not record such a limit, so none is shown for it.
+profile. Codex and agy do not record such a limit, so none is shown for them.
 
 To add another account, log out with credhop first. It writes the current
 tokens back to their profile, then deletes the live credentials so you can
@@ -81,6 +86,24 @@ credhop save claude team
 ```
 
 `credhop logout` only deletes local files; it does not revoke the tokens.
+
+## Antigravity CLI
+
+agy keeps its login in the OS keyring unless `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`
+is set; then it uses `~/.gemini/antigravity-cli/antigravity-oauth-token`,
+the only place credhop switches. Set it wherever you run agy, for example in
+your shell profile, then sign in to agy again:
+
+```sh
+export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+agy                          # sign in
+credhop save agy home
+```
+
+Until it is set, `save`, `use` and `logout` warn that switching agy has no
+effect.
+
+`usage` and `auto` do not support agy.
 
 ## Switching automatically
 
@@ -192,6 +215,7 @@ position being completed.
 |---|---|
 | Claude Code | `~/.claude/.credentials.json` and the `oauthAccount` key of `~/.claude.json` |
 | Codex | `~/.codex/auth.json` |
+| Antigravity CLI | `~/.gemini/antigravity-cli/antigravity-oauth-token` |
 
 On Windows, `~` is `%USERPROFILE%`.
 
@@ -215,6 +239,7 @@ seconds for a tool to finish:
 |---|---|
 | Claude Code | `~/.claude/.oauth_refresh.lock`, `~/.claude.lock` and `~/.claude.json.lock` (directories) |
 | Codex | `~/.codex/auth.lock` (taken by Codex 0.166 and later) |
+| Antigravity CLI | none: agy takes no lock on its token file |
 
 If the live tokens are those of one saved account but the account info next
 to them is another's, `save`, `use` and `logout` stop and say how to restore
@@ -236,12 +261,18 @@ to; if they have expired, start the tool once.
   daemon that keeps running after the TUI exits. After switching Codex, run
   `codex app-server daemon stop` and restart running Codex sessions; the TUI
   starts the daemon again.
+- A running agy may keep its old tokens and write them back to its token
+  file when it refreshes them, undoing the switch. Restart running agy
+  sessions after switching.
 - On Windows, switching fails while a running tool has a credential file open.
 - `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are not supported.
 - For Codex, only the default `cli_auth_credentials_store = "file"` is
   supported; credentials kept in the OS keyring are not found.
+- For agy, only the token file (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE`) is
+  supported, not the OS keyring. agy support has been tried on Linux only.
 - credhop replaces files atomically, so a symlinked `~/.claude.json`,
-  `~/.claude/.credentials.json` or `~/.codex/auth.json` becomes a regular file.
+  `~/.claude/.credentials.json`, `~/.codex/auth.json` or
+  `~/.gemini/antigravity-cli/antigravity-oauth-token` becomes a regular file.
 - The endpoints `credhop usage` calls and the locks of the tools are
   undocumented and may change without notice.
 

@@ -1,5 +1,6 @@
-//! credhop: switch Claude Code and Codex credentials between saved profiles.
+//! credhop: switch Claude Code, Codex and Antigravity CLI credentials between saved profiles.
 
+mod agy;
 mod claude;
 mod codex;
 mod commands;
@@ -20,6 +21,7 @@ use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{ArgValueCandidates, CompleteEnv};
 
+use crate::agy::AgyConfig;
 use crate::commands::{Ctx, Format};
 use crate::completion::Shell;
 use crate::http::Ureq;
@@ -29,7 +31,7 @@ use crate::store::{Store, data_root};
 #[derive(Parser)]
 #[command(
     version,
-    about = "Switch Claude Code and Codex credentials between saved profiles"
+    about = "Switch Claude Code, Codex and Antigravity CLI credentials between saved profiles"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -127,7 +129,11 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let home = std::env::home_dir().context("cannot determine the home directory")?;
     let store = Store::new(data_root(&home));
-    let ctx = Ctx { store, home };
+    let ctx = Ctx {
+        store,
+        home,
+        agy: AgyConfig::from_env(),
+    };
     let mut out = std::io::stdout().lock();
 
     match cli.command {
@@ -246,6 +252,11 @@ mod tests {
         assert!(matches!(
             cli.command,
             Command::Use { tool: Tool::Codex, ref name, force: true } if name == "personal"
+        ));
+        let cli = Cli::try_parse_from(["credhop", "use", "agy", "work"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Use { tool: Tool::Agy, ref name, force: false } if name == "work"
         ));
         assert!(Cli::try_parse_from(["credhop", "use", "gemini", "x"]).is_err());
     }

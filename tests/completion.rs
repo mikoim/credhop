@@ -35,6 +35,7 @@ fn completes_profile_names_of_the_typed_tool() {
             ("claude", "work"),
             ("claude", "team"),
             ("codex", "personal"),
+            ("agy", "home"),
         ],
     );
 
@@ -45,6 +46,10 @@ fn completes_profile_names_of_the_typed_tool() {
     assert_eq!(
         complete("fish", &home, &["credhop", "remove", "codex", ""]),
         ["personal"]
+    );
+    assert_eq!(
+        complete("fish", &home, &["credhop", "use", "agy", ""]),
+        ["home"]
     );
     assert_eq!(
         complete("fish", &home, &["credhop", "usage", "claude", ""]),
