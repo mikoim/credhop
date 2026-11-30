@@ -11,8 +11,8 @@ use serde_json::Value;
 pub trait Http: Sync {
     /// GETs `url` with extra `headers`.
     fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<Value>;
-    /// POSTs `body` as JSON.
-    fn post_json(&self, url: &str, body: &Value) -> Result<Value>;
+    /// POSTs `body` as JSON with extra `headers`.
+    fn post_json(&self, url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Value>;
     /// POSTs `form` as `application/x-www-form-urlencoded`.
     fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<Value>;
 }
@@ -64,14 +64,16 @@ impl Http for Ureq {
         read_json(url, request.call())
     }
 
-    fn post_json(&self, url: &str, body: &Value) -> Result<Value> {
+    fn post_json(&self, url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Value> {
         let body = body.to_string();
-        let response = self
+        let mut request = self
             .agent
             .post(url)
-            .header("Content-Type", "application/json")
-            .send(body.as_str());
-        read_json(url, response)
+            .header("Content-Type", "application/json");
+        for &(name, value) in headers {
+            request = request.header(name, value);
+        }
+        read_json(url, request.send(body.as_str()))
     }
 
     fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<Value> {
@@ -190,8 +192,13 @@ pub mod fake {
             self.answer("GET", url, headers, Payload::None)
         }
 
-        fn post_json(&self, url: &str, body: &Value) -> anyhow::Result<Value> {
-            self.answer("POST", url, &[], Payload::Json(body.clone()))
+        fn post_json(
+            &self,
+            url: &str,
+            headers: &[(&str, &str)],
+            body: &Value,
+        ) -> anyhow::Result<Value> {
+            self.answer("POST", url, headers, Payload::Json(body.clone()))
         }
 
         fn post_form(&self, url: &str, form: &[(&str, &str)]) -> anyhow::Result<Value> {
@@ -264,5 +271,21 @@ mod tests {
             requests[1].payload,
             Payload::Form(vec![("k".to_owned(), "v".to_owned())])
         );
+    }
+
+    #[test]
+    fn fake_http_records_the_headers_of_json_posts() {
+        let http = FakeHttp::new(|_| Ok(json!({})));
+
+        http.post_json(
+            "https://c.example/z",
+            &[("User-Agent", "agent/1")],
+            &json!({"a": 1}),
+        )
+        .unwrap();
+
+        let request = &http.requests()[0];
+        assert_eq!(request.header("User-Agent"), Some("agent/1"));
+        assert_eq!(request.payload, Payload::Json(json!({"a": 1})));
     }
 }

@@ -190,7 +190,7 @@ impl Provider for Claude {
             let scopes: Vec<&str> = scopes.iter().filter_map(Value::as_str).collect();
             body["scope"] = scopes.join(" ").into();
         }
-        let response = http.post_json(TOKEN_URL, &body)?;
+        let response = http.post_json(TOKEN_URL, &[], &body)?;
         let Some(access_token) = response.get("access_token").and_then(Value::as_str) else {
             bail!("unexpected response from {}", host(TOKEN_URL));
         };
