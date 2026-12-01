@@ -29,7 +29,7 @@ impl Usage {
 const BAR_WIDTH: usize = 10;
 
 /// How much of the limit is left, as a whole percentage from 0 to 100.
-fn left_percent(window: &Window) -> i64 {
+pub fn left_percent(window: &Window) -> i64 {
     // The cast also turns a rounded -0.0 into 0.
     (100.0 - window.used_percent).round().clamp(0.0, 100.0) as i64
 }
@@ -56,10 +56,7 @@ fn format_window(window: &Window, now: i64) -> String {
 /// bar and the percentage are red, yellow or green by how much is left.
 pub fn format_cell(window: &Window, now: i64, color: bool) -> String {
     let left = left_percent(window);
-    // Rounded up, so that anything left shows.
-    let filled = (left as usize * BAR_WIDTH).div_ceil(100);
-    let empty = BAR_WIDTH - filled;
-    let mut text = format!("{}{} {left:>3}%", "█".repeat(filled), "·".repeat(empty));
+    let mut text = format!("{} {left:>3}%", bar(left, BAR_WIDTH, '█', '·'));
     if color {
         text = format!("\x1b[{}m{text}\x1b[0m", color_code(left));
     }
@@ -69,18 +66,46 @@ pub fn format_cell(window: &Window, now: i64, color: bool) -> String {
     text
 }
 
-/// The ANSI color of a limit with `left` percent left: red at 10 or less,
-/// where `auto` switches by default, yellow up to 30 and green above.
-fn color_code(left: i64) -> u8 {
+/// `cells` characters showing `left` percent: `full` for what is left,
+/// rounded up so that anything left shows, then `empty`.
+pub fn bar(left: i64, cells: usize, full: char, empty: char) -> String {
+    let filled = (left.clamp(0, 100) as usize * cells).div_ceil(100);
+    let mut text: String = std::iter::repeat_n(full, filled).collect();
+    text.extend(std::iter::repeat_n(empty, cells - filled));
+    text
+}
+
+/// How much of a limit is left, for its color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    /// 10% or less, where `auto` switches by default.
+    Low,
+    /// Up to 30%.
+    Medium,
+    /// More than 30%.
+    High,
+}
+
+/// The level of a limit with `left` percent left.
+pub fn level(left: i64) -> Level {
     match left {
-        ..=10 => 31,
-        11..=30 => 33,
-        _ => 32,
+        ..=10 => Level::Low,
+        11..=30 => Level::Medium,
+        _ => Level::High,
+    }
+}
+
+/// The ANSI color of a limit with `left` percent left: red, yellow or green by its level.
+fn color_code(left: i64) -> u8 {
+    match level(left) {
+        Level::Low => 31,
+        Level::Medium => 33,
+        Level::High => 32,
     }
 }
 
 /// The time until `window` resets, such as `2h13m`, unless it is unknown or past.
-fn resets_in(window: &Window, now: i64) -> Option<String> {
+pub fn resets_in(window: &Window, now: i64) -> Option<String> {
     window
         .resets_at
         .filter(|&resets_at| resets_at > now)
@@ -205,5 +230,26 @@ mod tests {
             cell(31.0, Some(now + 60)),
             "\x1b[32m████······  31%\x1b[0m (1m)"
         );
+    }
+
+    #[test]
+    fn levels_split_at_10_and_30_percent_left() {
+        assert_eq!(level(0), Level::Low);
+        assert_eq!(level(10), Level::Low);
+        assert_eq!(level(11), Level::Medium);
+        assert_eq!(level(30), Level::Medium);
+        assert_eq!(level(31), Level::High);
+        assert_eq!(level(100), Level::High);
+    }
+
+    #[test]
+    fn bars_round_what_is_left_up() {
+        let bar20 = |filled: usize| format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled));
+
+        assert_eq!(bar(77, 20, '█', '░'), bar20(16));
+        assert_eq!(bar(59, 20, '█', '░'), bar20(12));
+        assert_eq!(bar(1, 20, '█', '░'), bar20(1));
+        assert_eq!(bar(100, 20, '█', '░'), bar20(20));
+        assert_eq!(bar(0, 10, '█', '·'), "··········");
     }
 }
