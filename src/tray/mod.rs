@@ -1,25 +1,124 @@
 //! `credhop tray`: the usage limits left, in the system tray.
 
-// Removed once `credhop tray` runs the module.
-#![allow(dead_code)]
-
 #[cfg(not(target_os = "linux"))]
 compile_error!("the tray feature supports only Linux for now");
 
 mod icon;
+#[cfg(target_os = "linux")]
+mod linux;
 mod schedule;
 mod view;
 
 use std::collections::HashMap;
+use std::fs::{File, TryLockError};
+use std::io::Write;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 
+use crate::agy::API_OFF;
 use crate::commands::{Ctx, Outcome, Row, expired_token};
+use crate::fsutil::{create_private_dir, open_lock_file};
 use crate::http::{Http, StatusError};
 use crate::provider::Tool;
+use crate::store::Store;
+use crate::time::format_rfc3339;
+#[cfg(target_os = "linux")]
+use linux::{Ui, UiEvent};
 use schedule::{Attempt, Candidate, Key, Schedule};
 use view::{AccountView, Alerts, Item, Notice, Shown, ToolView};
+
+/// How often the tray reads the accounts and redraws.
+const TICK: Duration = Duration::from_secs(60);
+const NO_TRAY: &str =
+    "no system tray is available; waiting (on GNOME, enable the AppIndicator extension)";
+const STOPPED: &str = "the tray icon stopped unexpectedly";
+
+/// Shows the usage limits left of the accounts of `tool`, or of every tool,
+/// in the system tray until the user quits.
+pub fn run(
+    ctx: &Ctx,
+    http: &dyn Http,
+    tool: Option<Tool>,
+    interval: Duration,
+    threshold: u8,
+) -> Result<()> {
+    let tools = tools(ctx, tool)?;
+    let _instance = lock_instance(&ctx.store)?;
+    let (sender, events) = mpsc::channel();
+    let ui = Ui::spawn(sender)?;
+    let mut monitor = Monitor::new(tools, interval, threshold);
+    let mut waiting = false;
+    loop {
+        let now = crate::unix_now()?;
+        if ui.available() {
+            waiting = false;
+            match monitor.tick(ctx, http, now) {
+                Ok(update) => {
+                    for error in &update.errors {
+                        report(now, &format!("error: {error}"));
+                    }
+                    for notice in &update.notices {
+                        if let Err(e) = ui.notify(notice) {
+                            report(now, &format!("error: {e:#}"));
+                        }
+                    }
+                    ui.show(update.menu, update.value);
+                }
+                Err(e) => report(now, &format!("error: {e:#}")),
+            }
+        } else if !waiting {
+            // Asking the servers with no one to see the answers would only use up their limits.
+            waiting = true;
+            report(now, NO_TRAY);
+        }
+        match events.recv_timeout(TICK) {
+            Ok(UiEvent::Refresh) => monitor.refresh(crate::unix_now()?),
+            Ok(UiEvent::Quit) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => bail!(STOPPED),
+        }
+        if ui.is_closed() {
+            bail!(STOPPED);
+        }
+    }
+    ui.shutdown();
+    Ok(())
+}
+
+/// The tools `tool` asks for, picked as `usage` picks them.
+fn tools(ctx: &Ctx, tool: Option<Tool>) -> Result<Vec<Tool>> {
+    Ok(match tool {
+        Some(tool) if !ctx.may_query(tool) => bail!(API_OFF),
+        Some(tool) => vec![tool],
+        None => Tool::ALL
+            .into_iter()
+            .filter(|&tool| ctx.may_query(tool))
+            .collect(),
+    })
+}
+
+/// Holds `tray.lock` in the store while the tray runs, so that a second
+/// `credhop tray` cannot double the requests.
+fn lock_instance(store: &Store) -> Result<File> {
+    create_private_dir(store.root())?;
+    let path = store.root().join("tray.lock");
+    let file = open_lock_file(&path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => bail!("credhop tray is already running"),
+        Err(TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("failed to lock {}", path.display()))
+        }
+    }
+}
+
+/// Writes `message` to stderr after the time, as `auto --watch` does.
+fn report(now: i64, message: &str) {
+    // A tray started at login may have nowhere to write to.
+    let _ = writeln!(std::io::stderr(), "{} {message}", format_rfc3339(now));
+}
 
 /// What a tick has the tray show.
 pub struct Update {
@@ -396,5 +495,26 @@ mod tests {
             update.menu
         );
         assert!(http.requests().is_empty());
+    }
+
+    #[test]
+    fn agy_is_left_out_until_allowed() {
+        let (_home, mut ctx) = setup();
+        assert_eq!(tools(&ctx, None).unwrap(), [Tool::Claude, Tool::Codex]);
+        assert_eq!(tools(&ctx, Some(Tool::Codex)).unwrap(), [Tool::Codex]);
+        assert_eq!(
+            tools(&ctx, Some(Tool::Agy)).unwrap_err().to_string(),
+            API_OFF
+        );
+        ctx.agy.api = true;
+        assert_eq!(tools(&ctx, None).unwrap(), Tool::ALL);
+    }
+
+    #[test]
+    fn a_second_tray_is_refused() {
+        let (_home, ctx) = setup();
+        let _first = lock_instance(&ctx.store).unwrap();
+        let err = lock_instance(&ctx.store).unwrap_err();
+        assert_eq!(err.to_string(), "credhop tray is already running");
     }
 }

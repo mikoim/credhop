@@ -64,6 +64,12 @@ impl Store {
         Self { root }
     }
 
+    /// The directory that holds the profiles.
+    #[cfg_attr(not(feature = "tray"), allow(dead_code))]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn load_profile(&self, tool: Tool, name: &str) -> Result<Option<Value>> {
         read_json(&self.profile_path(tool, name)?)
     }

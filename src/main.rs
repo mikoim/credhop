@@ -117,6 +117,18 @@ enum Command {
         #[arg(long, value_name = "INTERVAL", value_parser = watch_interval)]
         watch: Option<Duration>,
     },
+    /// Show the usage limits left in the system tray (Linux)
+    #[cfg(feature = "tray")]
+    Tray {
+        #[arg(value_enum)]
+        tool: Option<Tool>,
+        /// Check the logged-in accounts at this interval, such as 5m or 1h; the others every 30m
+        #[arg(long, value_name = "INTERVAL", default_value = "5m", value_parser = watch_interval)]
+        interval: Duration,
+        /// Notify when a usage limit of a logged-in account has this percentage or less left
+        #[arg(long, value_name = "PERCENT", default_value_t = 10, value_parser = clap::value_parser!(u8).range(..=100))]
+        threshold: u8,
+    },
     /// Print the shell completion script
     Completions {
         #[arg(value_enum)]
@@ -186,6 +198,12 @@ fn main() -> Result<()> {
                 thread::sleep(interval);
             }
         }
+        #[cfg(feature = "tray")]
+        Command::Tray {
+            tool,
+            interval,
+            threshold,
+        } => tray::run(&ctx, &Ureq::default(), tool, interval, threshold),
         Command::Completions { shell } => completion::write_registration(shell, &mut out),
     }
 }
@@ -404,5 +422,37 @@ mod tests {
             Command::Rename { tool: Tool::Claude, ref old, ref new } if old == "work" && new == "main"
         ));
         assert!(Cli::try_parse_from(["credhop", "rename", "claude", "work"]).is_err());
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
+    fn parses_tray_command() {
+        let cli = Cli::try_parse_from(["credhop", "tray"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Tray { tool: None, interval, threshold: 10 } if interval == Duration::from_secs(300)
+        ));
+        let cli = Cli::try_parse_from([
+            "credhop",
+            "tray",
+            "codex",
+            "--interval",
+            "10m",
+            "--threshold",
+            "20",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Tray { tool: Some(Tool::Codex), interval, threshold: 20 } if interval == Duration::from_secs(600)
+        ));
+        assert!(Cli::try_parse_from(["credhop", "tray", "--interval", "30s"]).is_err());
+        assert!(Cli::try_parse_from(["credhop", "tray", "--threshold", "101"]).is_err());
+    }
+
+    #[cfg(not(feature = "tray"))]
+    #[test]
+    fn tray_is_only_built_with_its_feature() {
+        assert!(Cli::try_parse_from(["credhop", "tray"]).is_err());
     }
 }
