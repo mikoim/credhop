@@ -122,8 +122,8 @@ enum Command {
     Tray {
         #[arg(value_enum)]
         tool: Option<Tool>,
-        /// Check the logged-in accounts at this interval, such as 5m or 1h; the others every 30m
-        #[arg(long, value_name = "INTERVAL", default_value = "5m", value_parser = watch_interval)]
+        /// Check the logged-in accounts at this interval, at least 2m, such as 5m or 1h; the others every 30m
+        #[arg(long, value_name = "INTERVAL", default_value = "5m", value_parser = tray_interval)]
         interval: Duration,
         /// Notify when a usage limit of a logged-in account has this percentage or less left
         #[arg(long, value_name = "PERCENT", default_value_t = 10, value_parser = clap::value_parser!(u8).range(..=100))]
@@ -220,6 +220,18 @@ fn shows_colors(out: &impl IsTerminal) -> bool {
     !cfg!(windows)
         && out.is_terminal()
         && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+}
+
+/// Parses the interval of `tray --interval`: as `auto --watch`'s, but at
+/// least 2m, so that the accounts not logged in to get their turn between
+/// two checks of the logged-in ones.
+#[cfg(feature = "tray")]
+fn tray_interval(s: &str) -> Result<Duration, String> {
+    let interval = watch_interval(s)?;
+    if interval < Duration::from_secs(120) {
+        return Err("the interval must be at least 2m".to_owned());
+    }
+    Ok(interval)
 }
 
 /// Parses the interval of `auto --watch`: a number and `s`, `m` or `h`.
@@ -426,6 +438,20 @@ mod tests {
 
     #[cfg(feature = "tray")]
     #[test]
+    fn tray_intervals_are_at_least_two_minutes() {
+        let too_short = Err("the interval must be at least 2m".to_owned());
+        assert_eq!(tray_interval("1m"), too_short);
+        assert_eq!(tray_interval("119s"), too_short);
+        assert_eq!(tray_interval("2m"), Ok(Duration::from_secs(120)));
+        assert_eq!(tray_interval("5"), watch_interval("5"));
+        assert_eq!(
+            tray_interval("5"),
+            Err("expected a number and a unit, such as 90s, 5m or 1h".to_owned())
+        );
+    }
+
+    #[cfg(feature = "tray")]
+    #[test]
     fn parses_tray_command() {
         let cli = Cli::try_parse_from(["credhop", "tray"]).unwrap();
         assert!(matches!(
@@ -447,6 +473,12 @@ mod tests {
             Command::Tray { tool: Some(Tool::Codex), interval, threshold: 20 } if interval == Duration::from_secs(600)
         ));
         assert!(Cli::try_parse_from(["credhop", "tray", "--interval", "30s"]).is_err());
+        assert!(Cli::try_parse_from(["credhop", "tray", "--interval", "1m"]).is_err());
+        let cli = Cli::try_parse_from(["credhop", "tray", "--interval", "2m"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Tray { interval, .. } if interval == Duration::from_secs(120)
+        ));
         assert!(Cli::try_parse_from(["credhop", "tray", "--threshold", "101"]).is_err());
     }
 

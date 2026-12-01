@@ -217,7 +217,7 @@ appears.
 
 The servers limit how often the usage may be asked for, Claude's per IP
 address rather than per account. `credhop tray` asks about the accounts you
-are logged in to every 5 minutes (`--interval`, at least `1m`), the others
+are logged in to every 5 minutes (`--interval`, at least `2m`), the others
 every 30 minutes, and about one account per tool per minute at most. After
 HTTP 429 it waits as long as `Retry-After` says, or else 10 minutes, then
 twice as long each time, up to an hour. `credhop usage` and `credhop auto`

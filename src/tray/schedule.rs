@@ -251,6 +251,22 @@ mod tests {
     }
 
     #[test]
+    fn the_others_get_a_turn_at_the_shortest_interval() {
+        let mut s = Schedule::new(Duration::from_secs(120));
+        let accounts = [live("work"), other("personal")];
+        let picked: Vec<Option<String>> = (0..6)
+            .map(|tick| ask(&mut s, &accounts, Some("alice"), NOW + tick * 61))
+            .collect();
+        assert_eq!(picked[0].as_deref(), Some("work"));
+        assert_eq!(picked[1].as_deref(), Some("personal"));
+        assert!(
+            picked
+                .iter()
+                .any(|name| name.as_deref() == Some("personal"))
+        );
+    }
+
+    #[test]
     fn asks_about_the_live_account_every_interval() {
         let mut s = schedule();
         let accounts = [live("work")];
