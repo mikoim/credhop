@@ -422,6 +422,34 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_is_shown_and_tried_again_after_the_interval() {
+        let (_home, ctx) = setup();
+        save_claude(&ctx, "work", "alice", "a1");
+        let http = FakeHttp::new(|_| Err(500));
+        let mut monitor = Monitor::new(vec![Tool::Claude], INTERVAL, 10);
+
+        let update = monitor.tick(&ctx, &http, NOW).unwrap();
+
+        assert_eq!(update.menu[0], Item::Heading("Claude Code".to_owned()));
+        assert!(
+            update.menu.contains(&Item::Problem {
+                headline: "    error: HTTP 500 from api.anthropic.com".to_owned(),
+                details: vec![],
+            }),
+            "{:?}",
+            update.menu
+        );
+        assert_eq!(
+            update.errors,
+            ["claude 'work': HTTP 500 from api.anthropic.com"]
+        );
+        monitor.tick(&ctx, &http, NOW + 299).unwrap();
+        assert_eq!(http.requests().len(), 1);
+        monitor.tick(&ctx, &http, NOW + 300).unwrap();
+        assert_eq!(http.requests().len(), 2);
+    }
+
+    #[test]
     fn an_expired_profile_is_refreshed_and_saved() {
         let (_home, ctx) = setup();
         let profile = json!({
