@@ -233,8 +233,9 @@ impl Alerts {
     /// The notifications for live accounts with a limit of `threshold` percent
     /// or less left that was not notified since it last reset or recovered.
     /// A limit counts as reset once the reset time recorded when it was
-    /// notified has passed; a different reset time reported later is ignored,
-    /// as servers may vary it from fetch to fetch.
+    /// notified has passed and a new reset time is reported; a different reset
+    /// time reported earlier is ignored, as servers may vary it from fetch to
+    /// fetch.
     pub fn check(&mut self, tools: &[ToolView], threshold: u8, now: i64) -> Vec<Notice> {
         let mut notices = Vec::new();
         for tool in tools {
@@ -257,7 +258,12 @@ impl Alerts {
                     .map(|window| {
                         let key = key(&window.label);
                         match self.sent.get(&key) {
-                            Some(recorded) if !recorded.is_some_and(|at| at <= now) => {
+                            Some(recorded)
+                                if !recorded.is_some_and(|at| {
+                                    at <= now
+                                        && window.resets_at.is_some_and(|resets_at| resets_at > at)
+                                }) =>
+                            {
                                 (key, *recorded)
                             }
                             _ => {
@@ -610,6 +616,18 @@ mod tests {
 
         assert_eq!(alerts.check(&live_claude(&low), 10, NOW).len(), 1);
         assert_eq!(alerts.check(&live_claude(&drifted), 10, NOW + 300), vec![]);
+    }
+
+    #[test]
+    fn a_stale_result_after_the_reset_does_not_notify_again() {
+        let mut alerts = Alerts::default();
+        let low = limits(vec![window("5h", 92.0, Some(7980))]);
+        let next = limits(vec![window("5h", 95.0, Some(7980 + 18_000))]);
+
+        assert_eq!(alerts.check(&live_claude(&low), 10, NOW).len(), 1);
+        assert_eq!(alerts.check(&live_claude(&low), 10, NOW + 8000), vec![]);
+        assert_eq!(alerts.check(&live_claude(&low), 10, NOW + 8060), vec![]);
+        assert_eq!(alerts.check(&live_claude(&next), 10, NOW + 8100).len(), 1);
     }
 
     #[test]
