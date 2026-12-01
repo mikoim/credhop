@@ -65,7 +65,7 @@ impl Store {
     }
 
     /// The directory that holds the profiles.
-    #[cfg_attr(not(feature = "tray"), allow(dead_code))]
+    #[allow(dead_code, reason = "only the optional tray uses it")]
     pub fn root(&self) -> &Path {
         &self.root
     }
