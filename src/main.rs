@@ -11,6 +11,8 @@ mod lock;
 mod provider;
 mod store;
 mod time;
+#[cfg(feature = "tray")]
+mod tray;
 mod usage;
 
 use std::io::IsTerminal;

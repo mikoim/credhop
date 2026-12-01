@@ -11,6 +11,16 @@ lines in Windows PowerShell 5.1 and PowerShell 7 (`pwsh`) and skips any that
 is not installed, except in CI (when `CI` is set), where a missing shell
 fails the tests. CI runs the tests on both platforms.
 
+`credhop tray` is built only with the `tray` feature, which supports Linux
+only. On Linux, run the tests with and without it:
+
+```sh
+cargo test
+cargo test --features tray
+```
+
+The tests never connect to D-Bus, so they need no desktop.
+
 ## Recording the demo
 
 The demo GIF in the README (`demo/demo.gif`) is recorded with
