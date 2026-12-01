@@ -57,18 +57,19 @@ struct Current {
 }
 
 /// One account `usage` reports on.
-struct Row {
-    tool: Tool,
+#[derive(Clone)]
+pub struct Row {
+    pub tool: Tool,
     /// The profile name; None for the live account when it is not saved.
-    name: Option<String>,
+    pub name: Option<String>,
     /// The credentials to query with: the live ones for the live account.
-    snapshot: Value,
+    pub snapshot: Value,
     /// Whether `snapshot` holds the live credentials, which credhop never refreshes.
-    live: bool,
+    pub live: bool,
 }
 
 /// What `usage` found out about one account.
-enum Outcome {
+pub enum Outcome {
     Limits(Usage),
     NoLimits,
     Expired,
@@ -77,19 +78,19 @@ enum Outcome {
 
 impl Row {
     /// The profile name, or `(unsaved)`.
-    fn shown_name(&self) -> &str {
+    pub fn shown_name(&self) -> &str {
         self.name.as_deref().unwrap_or(UNSAVED)
     }
 }
 
 impl Ctx {
-    fn provider(&self, tool: Tool) -> Box<dyn Provider> {
+    pub fn provider(&self, tool: Tool) -> Box<dyn Provider> {
         provider_for(tool, &self.home, self.agy)
     }
 
     /// Whether credhop may ask the servers about the accounts of `tool`: for
     /// agy only once the user allows it, since credhop then acts as agy.
-    fn may_query(&self, tool: Tool) -> bool {
+    pub fn may_query(&self, tool: Tool) -> bool {
         tool != Tool::Agy || self.agy.api
     }
 
@@ -184,7 +185,7 @@ impl Ctx {
 
     /// The accounts of `tool` that `usage` reports on: the profile `name`, or
     /// every profile plus the live account when it is not saved.
-    fn usage_rows(&self, tool: Tool, name: Option<&str>) -> Result<Vec<Row>> {
+    pub fn usage_rows(&self, tool: Tool, name: Option<&str>) -> Result<Vec<Row>> {
         let provider = self.provider(tool);
         let live = provider.read_live()?;
         let live_id = live.as_ref().and_then(|live| provider.account_id(live));
@@ -285,7 +286,7 @@ impl Ctx {
     }
 
     /// Queries the usage of every account in `rows` at the same time.
-    fn fetch_usages(&self, rows: &[Row], http: &dyn Http, now: i64) -> Vec<Outcome> {
+    pub fn fetch_usages(&self, rows: &[Row], http: &dyn Http, now: i64) -> Vec<Outcome> {
         thread::scope(|scope| {
             let handles: Vec<_> = rows
                 .iter()
@@ -527,7 +528,7 @@ fn write_json(rows: Vec<Value>, out: &mut dyn Write) -> Result<()> {
 }
 
 /// What `usage` shows for the live account while its access token is expired.
-fn expired_token(tool: Tool) -> String {
+pub fn expired_token(tool: Tool) -> String {
     format!("access token expired; run {tool} to refresh it")
 }
 
