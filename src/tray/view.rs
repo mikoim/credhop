@@ -232,6 +232,9 @@ pub struct Alerts {
 impl Alerts {
     /// The notifications for live accounts with a limit of `threshold` percent
     /// or less left that was not notified since it last reset or recovered.
+    /// A limit counts as reset once the reset time recorded when it was
+    /// notified has passed; a different reset time reported later is ignored,
+    /// as servers may vary it from fetch to fetch.
     pub fn check(&mut self, tools: &[ToolView], threshold: u8, now: i64) -> Vec<Notice> {
         let mut notices = Vec::new();
         for tool in tools {
@@ -246,15 +249,24 @@ impl Alerts {
                     continue;
                 };
                 let key = |label: &str| (tool.tool, account.name.to_owned(), label.to_owned());
+                let mut fresh = false;
                 let low: Vec<_> = usage
                     .windows
                     .iter()
                     .filter(|window| left_percent(window) <= i64::from(threshold))
-                    .map(|window| (key(&window.label), window.resets_at))
+                    .map(|window| {
+                        let key = key(&window.label);
+                        match self.sent.get(&key) {
+                            Some(recorded) if !recorded.is_some_and(|at| at <= now) => {
+                                (key, *recorded)
+                            }
+                            _ => {
+                                fresh = true;
+                                (key, window.resets_at)
+                            }
+                        }
+                    })
                     .collect();
-                let fresh = low
-                    .iter()
-                    .any(|(key, resets_at)| self.sent.get(key) != Some(resets_at));
                 self.sent.retain(|(sent_tool, name, _), _| {
                     *sent_tool != tool.tool || name != account.name
                 });
@@ -584,9 +596,20 @@ mod tests {
         let recovered = limits(vec![window("5h", 50.0, Some(7980 + 18_000))]);
 
         assert_eq!(alerts.check(&live_claude(&low), 10, NOW).len(), 1);
-        assert_eq!(alerts.check(&live_claude(&reset), 10, NOW).len(), 1);
+        assert_eq!(alerts.check(&live_claude(&low), 10, NOW + 7979), vec![]);
+        assert_eq!(alerts.check(&live_claude(&reset), 10, NOW + 7980).len(), 1);
         assert_eq!(alerts.check(&live_claude(&recovered), 10, NOW).len(), 0);
         assert_eq!(alerts.check(&live_claude(&reset), 10, NOW).len(), 1);
+    }
+
+    #[test]
+    fn a_drifting_reset_time_does_not_notify_again() {
+        let mut alerts = Alerts::default();
+        let low = limits(vec![window("5h", 92.0, Some(7980))]);
+        let drifted = limits(vec![window("5h", 92.0, Some(7985))]);
+
+        assert_eq!(alerts.check(&live_claude(&low), 10, NOW).len(), 1);
+        assert_eq!(alerts.check(&live_claude(&drifted), 10, NOW + 300), vec![]);
     }
 
     #[test]
