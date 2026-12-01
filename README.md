@@ -166,6 +166,67 @@ and no tool is running to refresh it.
 Running Codex and agy sessions need a restart after a switch (see
 [Caveats](#caveats)), so `auto` suits Claude Code best.
 
+## Tray (Linux)
+
+`credhop tray` shows how much is left in the system tray, so you can check
+without running `credhop usage`. It is not in the default build; build
+credhop with the `tray` feature:
+
+```sh
+cargo install --path . --features tray
+credhop tray                 # every tool (agy only with CREDHOP_AGY_API=1)
+credhop tray claude          # Claude Code accounts only
+```
+
+The icon is a ring of the least left among the accounts you are logged in
+to: red at 10% or less, yellow up to 30% and green above, as in
+`credhop usage`, and grey while that is unknown. Its menu lists every
+account, with a check at the one you are logged in to and a line for each
+limit:
+
+```text
+Claude Code
+✓ work · alice@example.com
+    5h  ████████████████░░░░  77%  ·  2h13m
+    7d  ████████████░░░░░░░░  59%  ·  3d4h
+  personal · bob@example.com
+    5h  ████████████████████ 100%
+```
+
+An error shows what happened; its submenu has the whole message. When a
+limit of an account you are logged in to has 10% or less left, a
+notification says so, once until the limit resets or recovers; set the
+percentage with `--threshold`.
+
+`credhop tray` runs until you choose Quit or press Ctrl-C, and only one runs
+at a time. To start it when you log in, create
+`~/.config/autostart/credhop-tray.desktop`, with the full path to credhop if
+it is not on the `PATH` of your desktop session:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=credhop tray
+Exec=/home/alice/.cargo/bin/credhop tray
+```
+
+GNOME shows tray icons only with the AppIndicator extension (on Fedora, the
+package `gnome-shell-extension-appindicator`, turned on in Extensions).
+Without a tray, `credhop tray` waits, and asks the servers nothing until one
+appears.
+
+The servers limit how often the usage may be asked for, Claude's per IP
+address rather than per account. `credhop tray` asks about the accounts you
+are logged in to every 5 minutes (`--interval`, at least `1m`), the others
+every 30 minutes, and about one account per tool per minute at most. After
+HTTP 429 it waits as long as `Retry-After` says, or else 10 minutes, then
+twice as long each time, up to an hour. `credhop usage` and `credhop auto`
+count against the same limits, so avoid running them often while the tray
+runs.
+
+On GNOME, a profile name or account label with two or more `_` shows `__`
+from the second one on.
+
 ## JSON output
 
 For scripts, `list`, `status` and `usage` print JSON with `--json`: an array
