@@ -25,7 +25,7 @@ pub struct StatusError {
     pub status: u16,
     pub host: String,
     /// The seconds a `Retry-After` header asked to wait.
-    #[allow(dead_code, reason = "read by a later consumer, not by the CLI itself")]
+    #[allow(dead_code, reason = "only the optional tray reads it")]
     pub retry_after: Option<u64>,
 }
 

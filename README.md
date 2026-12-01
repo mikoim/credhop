@@ -212,17 +212,17 @@ Exec=/home/alice/.cargo/bin/credhop tray
 
 GNOME shows tray icons only with the AppIndicator extension (on Fedora, the
 package `gnome-shell-extension-appindicator`, turned on in Extensions).
-Without a tray, `credhop tray` waits, and asks the servers nothing until one
-appears.
+KDE Plasma shows them as they are. Without a tray, `credhop tray` waits, and
+asks the servers nothing until one appears.
 
 The servers limit how often the usage may be asked for, Claude's per IP
 address rather than per account. `credhop tray` asks about the accounts you
 are logged in to every 5 minutes (`--interval`, at least `2m`), the others
 every 30 minutes, and about one account per tool per minute at most. After
-HTTP 429 it waits as long as `Retry-After` says, or else 10 minutes, then
-twice as long each time, up to an hour. `credhop usage` and `credhop auto`
-count against the same limits, so avoid running them often while the tray
-runs.
+HTTP 429 it waits as long as `Retry-After` says, or else twice the interval
+(10 minutes by default), then twice as long each time, up to an hour.
+`credhop usage` and `credhop auto` count against the same limits, so avoid
+running them often while the tray runs.
 
 On GNOME, a profile name or account label with two or more `_` shows `__`
 from the second one on.
@@ -330,14 +330,15 @@ If the live tokens are those of one saved account but the account info next
 to them is another's, `save`, `use` and `logout` stop and say how to restore
 the profile.
 
-`credhop usage` asks the servers the tools use: `api.anthropic.com` and
-`platform.claude.com` for Claude Code, `chatgpt.com` and `auth.openai.com`
-for Codex, and, once `CREDHOP_AGY_API=1` allows it,
-`daily-cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` for agy.
-When the access token of a saved profile has expired, it
-refreshes the tokens and saves them back to the profile, as the tools do.
-It never refreshes the live credentials of the account you are logged in
-to; if they have expired, start the tool once.
+`credhop usage` and `credhop tray` ask the servers the tools use:
+`api.anthropic.com` and `platform.claude.com` for Claude Code,
+`chatgpt.com` and `auth.openai.com` for Codex, and, once
+`CREDHOP_AGY_API=1` allows it, `daily-cloudcode-pa.googleapis.com` and
+`oauth2.googleapis.com` for agy.
+When the access token of a saved profile has expired, they refresh the
+tokens and save them back to the profile, as the tools do. They never
+refresh the live credentials of the account you are logged in to; if they
+have expired, start the tool once.
 
 ## Caveats
 
