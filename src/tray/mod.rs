@@ -7,3 +7,4 @@
 compile_error!("the tray feature supports only Linux for now");
 
 mod icon;
+mod schedule;

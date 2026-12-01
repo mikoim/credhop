@@ -19,7 +19,7 @@ use crate::usage::Usage;
 pub const EXPIRY_MARGIN_SECS: i64 = 60;
 
 /// A tool whose credentials credhop manages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, ValueEnum)]
 pub enum Tool {
     /// Claude Code
     Claude,
