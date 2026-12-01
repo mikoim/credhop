@@ -564,7 +564,10 @@ fn refresh_error(e: anyhow::Error, tool: Tool, name: &str) -> anyhow::Error {
 
 /// HTTP 401 means the saved tokens no longer work.
 fn usage_error(e: anyhow::Error) -> anyhow::Error {
-    if let Some(StatusError { status: 401, host }) = e.downcast_ref::<StatusError>() {
+    if let Some(StatusError {
+        status: 401, host, ..
+    }) = e.downcast_ref::<StatusError>()
+    {
         return anyhow!("unauthorized (HTTP 401 from {host}); log in to this account again");
     }
     e

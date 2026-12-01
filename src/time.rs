@@ -61,6 +61,45 @@ pub fn format_rfc3339(unix: i64) -> String {
     )
 }
 
+/// Parses an HTTP date in the IMF-fixdate form, such as
+/// `Sun, 06 Nov 1994 08:49:37 GMT`, into Unix seconds. The obsolete forms
+/// are not accepted.
+pub fn parse_http_date(s: &str) -> Option<i64> {
+    const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    if s.len() != 29 || !s.is_ascii() {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let separators = [
+        (3, b','),
+        (4, b' '),
+        (7, b' '),
+        (11, b' '),
+        (16, b' '),
+        (19, b':'),
+        (22, b':'),
+        (25, b' '),
+    ];
+    if separators.iter().any(|&(i, c)| bytes[i] != c)
+        || !DAYS.contains(&&s[0..3])
+        || &s[26..] != "GMT"
+    {
+        return None;
+    }
+    let month = MONTHS.iter().position(|&name| name == &s[8..11])?;
+    let field = |range: Range<usize>| number(&s[range]);
+    let (day, year) = (field(5..7)?, field(12..16)?);
+    let (hour, minute, second) = (field(17..19)?, field(20..22)?, field(23..25)?);
+    if !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let month = i64::try_from(month).ok()? + 1;
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
 /// Parses a field made only of ASCII digits.
 fn number(s: &str) -> Option<i64> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
@@ -101,6 +140,37 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_http_dates() {
+        assert_eq!(
+            parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT"),
+            Some(784_111_777)
+        );
+        assert_eq!(
+            parse_http_date("Sat, 17 Oct 2026 01:20:00 GMT"),
+            Some(1_792_200_000)
+        );
+    }
+
+    #[test]
+    fn rejects_other_date_forms() {
+        for input in [
+            "",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+            "Sun, 06 Nov 1994 08:49:37 UTC",
+            "Sun, 06 Nov 1994 08:49:37 GMT ",
+            "Xyz, 06 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Foo 1994 08:49:37 GMT",
+            "Sun, 32 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 24:00:00 GMT",
+            "Sun,  6 Nov 1994 08:49:37 GMT",
+            "Sün, 06 Nov 1994 08:49:37 GMT",
+        ] {
+            assert_eq!(parse_http_date(input), None, "{input}");
+        }
+    }
 
     #[test]
     fn parses_offsets_and_fractions() {

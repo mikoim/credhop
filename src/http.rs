@@ -1,10 +1,12 @@
 //! HTTPS requests for `credhop usage`, behind a trait so tests can fake them.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use serde_json::Value;
+
+use crate::time::parse_http_date;
 
 /// The requests the providers make. Each parses the JSON response and turns a
 /// non-2xx status into a [`StatusError`].
@@ -22,6 +24,9 @@ pub trait Http: Sync {
 pub struct StatusError {
     pub status: u16,
     pub host: String,
+    /// The seconds a `Retry-After` header asked to wait.
+    #[allow(dead_code, reason = "read by a later consumer, not by the CLI itself")]
+    pub retry_after: Option<u64>,
 }
 
 impl fmt::Display for StatusError {
@@ -38,6 +43,17 @@ pub fn host(url: &str) -> &str {
     rest.split(['/', '?']).next().unwrap_or(rest)
 }
 
+/// The seconds a `Retry-After` value asks to wait: a number of seconds, or
+/// the time from `now` to an HTTP date (0 once it is past). None when malformed.
+pub fn parse_retry_after(value: &str, now: i64) -> Option<u64> {
+    let value = value.trim();
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        return value.parse().ok();
+    }
+    let at = parse_http_date(value)?;
+    Some(u64::try_from(at.saturating_sub(now)).unwrap_or(0))
+}
+
 /// [`Http`] over HTTPS with ureq.
 pub struct Ureq {
     agent: ureq::Agent,
@@ -48,6 +64,8 @@ impl Default for Ureq {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(15)))
             .https_only(true)
+            // Error statuses come back as responses, so that `Retry-After` can be read.
+            .http_status_as_error(false)
             .user_agent(concat!("credhop/", env!("CARGO_PKG_VERSION")))
             .build()
             .new_agent();
@@ -87,18 +105,44 @@ fn read_json(
     response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 ) -> Result<Value> {
     let host = host(url);
-    let mut response = response.map_err(|e| match e {
-        ureq::Error::StatusCode(status) => anyhow::Error::new(StatusError {
-            status,
+    let response = response.map_err(|e| anyhow!("request to {host} failed: {e}"))?;
+    read_response(host, response, unix_now())
+}
+
+/// Parses `response` as JSON, or turns a non-2xx status into a [`StatusError`].
+fn read_response(
+    host: &str,
+    mut response: ureq::http::Response<ureq::Body>,
+    now: i64,
+) -> Result<Value> {
+    let status = response.status();
+    if !status.is_success() {
+        let retry_after = response
+            .headers()
+            .get("Retry-After")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| parse_retry_after(value, now));
+        return Err(StatusError {
+            status: status.as_u16(),
             host: host.to_owned(),
-        }),
-        e => anyhow!("request to {host} failed: {e}"),
-    })?;
+            retry_after,
+        }
+        .into());
+    }
     let body = response
         .body_mut()
         .read_to_string()
         .map_err(|e| anyhow!("request to {host} failed: {e}"))?;
     serde_json::from_str(&body).map_err(|_| anyhow!("unexpected response from {host}"))
+}
+
+/// The current time in Unix seconds, for `Retry-After` dates.
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 /// An [`Http`] for tests: canned answers and a record of the requests.
@@ -142,6 +186,7 @@ pub mod fake {
     pub struct FakeHttp {
         respond: Box<Respond>,
         requests: Mutex<Vec<Request>>,
+        retry_after: Option<u64>,
     }
 
     impl FakeHttp {
@@ -151,7 +196,14 @@ pub mod fake {
             Self {
                 respond: Box::new(respond),
                 requests: Mutex::new(Vec::new()),
+                retry_after: None,
             }
+        }
+
+        /// Makes every error status carry `Retry-After: <seconds>`.
+        pub fn with_retry_after(mut self, seconds: u64) -> Self {
+            self.retry_after = Some(seconds);
+            self
         }
 
         /// The requests received so far, in order.
@@ -181,6 +233,7 @@ pub mod fake {
                 StatusError {
                     status,
                     host: host(url).to_owned(),
+                    retry_after: self.retry_after,
                 }
                 .into()
             })
@@ -232,8 +285,79 @@ mod tests {
         let error = StatusError {
             status: 401,
             host: "chatgpt.com".to_owned(),
+            retry_after: None,
         };
         assert_eq!(error.to_string(), "HTTP 401 from chatgpt.com");
+    }
+
+    fn response(
+        status: u16,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> ureq::http::Response<ureq::Body> {
+        let mut builder = ureq::http::Response::builder().status(status);
+        for &(name, value) in headers {
+            builder = builder.header(name, value);
+        }
+        builder
+            .body(ureq::Body::builder().data(body.to_owned()))
+            .unwrap()
+    }
+
+    #[test]
+    fn error_statuses_carry_retry_after() {
+        let err = read_response(
+            "api.anthropic.com",
+            response(429, &[("Retry-After", "120")], "{}"),
+            0,
+        )
+        .unwrap_err();
+        let status = err.downcast_ref::<StatusError>().unwrap();
+        assert_eq!(
+            (status.status, status.host.as_str(), status.retry_after),
+            (429, "api.anthropic.com", Some(120))
+        );
+        assert_eq!(err.to_string(), "HTTP 429 from api.anthropic.com");
+
+        let err = read_response("chatgpt.com", response(401, &[], "{}"), 0).unwrap_err();
+        assert_eq!(err.downcast_ref::<StatusError>().unwrap().retry_after, None);
+    }
+
+    #[test]
+    fn success_responses_are_parsed_as_json() {
+        let ok = read_response("a.example", response(200, &[], r#"{"ok":true}"#), 0);
+        assert_eq!(ok.unwrap(), json!({"ok": true}));
+        let err = read_response("a.example", response(200, &[], "not json"), 0).unwrap_err();
+        assert_eq!(err.to_string(), "unexpected response from a.example");
+    }
+
+    #[test]
+    fn retry_after_takes_seconds_or_an_http_date() {
+        let date = "Sun, 06 Nov 1994 08:49:37 GMT"; // 784111777
+        assert_eq!(parse_retry_after("120", 0), Some(120));
+        assert_eq!(parse_retry_after(" 0 ", 0), Some(0));
+        assert_eq!(parse_retry_after(date, 784_111_777 - 90), Some(90));
+        assert_eq!(parse_retry_after(date, 784_111_777 + 5), Some(0));
+        for value in [
+            "",
+            "-5",
+            "1.5",
+            "soon",
+            "99999999999999999999999",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+        ] {
+            assert_eq!(parse_retry_after(value, 0), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn fake_http_can_ask_to_retry_after() {
+        let http = FakeHttp::new(|_| Err(429)).with_retry_after(600);
+        let err = http.get_json("https://a.example/x", &[]).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<StatusError>().unwrap().retry_after,
+            Some(600)
+        );
     }
 
     #[test]
