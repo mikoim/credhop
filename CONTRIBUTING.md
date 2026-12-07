@@ -38,4 +38,11 @@ gifsicle -b -O3 --colors 16 --lossy=40 demo/demo.gif
 
 The recording runs in a throwaway home directory, and logins are simulated
 with dummy credentials by `demo/fake-login.sh`, so your real credentials are
-never touched.
+never touched. agy is kept on its token file, so your OS keyring is not
+touched either.
+
+The screenshot of the desktop widget (`demo/widget.png`) shows dummy accounts
+too. With the widget on, turn off "Run credhop tray" in its preferences, run
+`demo/fake-widget.sh`, then take the screenshot within 3 minutes, before the
+widget dims. It is taken at 200% scale and cropped to the top-right corner of
+the screen.

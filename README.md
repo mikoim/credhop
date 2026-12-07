@@ -236,6 +236,8 @@ from the second one on.
 
 ## Desktop widget (GNOME)
 
+<img src="demo/widget.png" alt="The credhop desktop widget in the top-right corner of a GNOME desktop" width="580">
+
 The GNOME Shell extension in `gnome-extension/` shows on the desktop, on top
 of the wallpaper and below every window, what `credhop tray` sees: every
 account, with a bar for each limit, the percentage left and the time until

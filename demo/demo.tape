@@ -4,7 +4,8 @@
 #   gifsicle -b -O3 --colors 16 --lossy=40 demo/demo.gif
 #
 # The recording uses a throwaway HOME, so real credentials are never touched.
-# Logins are simulated with dummy credentials by demo/fake-login.sh.
+# Logins are simulated with dummy credentials by demo/fake-login.sh. agy is
+# kept on its token file, so the OS keyring is never touched either.
 
 Output demo/demo.gif
 
@@ -12,7 +13,7 @@ Require cargo
 
 Set Shell bash
 Set FontSize 18
-Set Width 1100
+Set Width 1280
 Set Height 480
 Set Padding 20
 Set TypingSpeed 40ms
@@ -32,7 +33,7 @@ Type "cargo install --path ." Sleep 500ms Enter
 Wait+Screen@5m /Installed package/
 Sleep 1.5s
 Hide
-Type `export HOME="$DEMO_HOME"` Enter
+Type `export HOME="$DEMO_HOME" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 && unset XDG_DATA_HOME` Enter
 Show
 Type "clear" Enter
 
@@ -42,7 +43,7 @@ Sleep 1s
 
 Type "# Log in to Claude Code as usual, then save it as a profile" Sleep 300ms Enter
 Hide
-Type `"$DEMO/fake-login.sh" claude alice` Enter
+Type `"$DEMO/fake-login.sh" claude alice 24` Enter
 Show
 Type "credhop save claude work" Sleep 500ms Enter
 Sleep 1s
@@ -53,20 +54,26 @@ Sleep 2.5s
 
 Type "# Run /login in Claude Code as another account, then save it" Sleep 300ms Enter
 Hide
-Type `"$DEMO/fake-login.sh" claude bob` Enter
+Type `"$DEMO/fake-login.sh" claude bob 6` Enter
 Show
 Type "credhop save claude personal" Sleep 500ms Enter
 Sleep 1.5s
 Type "clear" Enter
 
-Type "# Codex works the same way" Sleep 300ms Enter
+Type "# Codex and the Antigravity CLI (agy) work the same way" Sleep 300ms Enter
 Hide
 Type `"$DEMO/fake-login.sh" codex alice` Enter
 Show
 Type "credhop save codex work" Sleep 500ms Enter
 Sleep 1s
+Hide
+Type `"$DEMO/fake-login.sh" agy carol` Enter
+Show
+Type "credhop save agy home" Sleep 500ms Enter
+Sleep 1s
 Type "credhop list" Sleep 500ms Enter
-Sleep 2s
+Sleep 3s
+Type "clear" Enter
 
 Type "# Tab completes commands, tools and profile names" Sleep 300ms Enter
 Type "credhop u" Sleep 300ms Tab Sleep 500ms
@@ -80,7 +87,9 @@ Type "credhop status" Sleep 500ms Enter
 Sleep 2.5s
 Type "clear" Enter
 
-Type "# Remove a profile you no longer need" Sleep 300ms Enter
+Type "# Rename a profile, or remove one you no longer need" Sleep 300ms Enter
+Type "credhop rename claude personal private" Sleep 500ms Enter
+Sleep 1s
 Type "credhop remove codex work" Sleep 500ms Enter
 Sleep 1s
 Type "credhop list" Sleep 500ms Enter
