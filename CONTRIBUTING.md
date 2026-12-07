@@ -21,6 +21,10 @@ cargo test --features tray
 
 The tests never connect to D-Bus, so they need no desktop.
 
+The GNOME Shell extension in `gnome-extension/` has no automated tests; CI
+only checks that its settings schema compiles. Try changes to it on GNOME
+Shell 51, as the README shows.
+
 ## Recording the demo
 
 The demo GIF in the README (`demo/demo.gif`) is recorded with

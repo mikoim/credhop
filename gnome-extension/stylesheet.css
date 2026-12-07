@@ -1,0 +1,57 @@
+/* In em, so that the size the user chooses scales all of it. */
+.credhop-card {
+    background-color: rgba(30, 30, 30, 0.6);
+    border-radius: 0.8em;
+    padding: 0.8em 1.1em;
+    color: #ffffff;
+}
+
+.credhop-grid {
+    spacing-rows: 0.3em;
+    spacing-columns: 0.55em;
+}
+
+.credhop-heading {
+    font-weight: bold;
+}
+
+.credhop-dim {
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.credhop-window,
+.credhop-nested {
+    padding-left: 0.8em;
+}
+
+.credhop-percent {
+    font-feature-settings: "tnum";
+}
+
+.credhop-bar {
+    width: 11em;
+    height: 0.55em;
+    border-radius: 0.3em;
+    background-color: rgba(154, 153, 150, 0.45);
+}
+
+.credhop-fill {
+    border-radius: 0.3em;
+}
+
+.credhop-low {
+    background-color: #e01b24;
+}
+
+.credhop-medium {
+    background-color: #f6d32d;
+}
+
+.credhop-high {
+    background-color: #33d17a;
+}
+
+.credhop-separator {
+    height: 1px;
+    background-color: rgba(255, 255, 255, 0.2);
+}

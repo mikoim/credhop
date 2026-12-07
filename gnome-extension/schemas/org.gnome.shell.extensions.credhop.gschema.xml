@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="org.gnome.shell.extensions.credhop.Corner">
+    <value nick="top-left" value="0"/>
+    <value nick="top-right" value="1"/>
+    <value nick="bottom-left" value="2"/>
+    <value nick="bottom-right" value="3"/>
+  </enum>
+  <schema id="org.gnome.shell.extensions.credhop" path="/org/gnome/shell/extensions/credhop/">
+    <key name="corner" enum="org.gnome.shell.extensions.credhop.Corner">
+      <default>'top-right'</default>
+      <summary>The corner of the primary monitor the widget sits in</summary>
+    </key>
+    <key name="margin-x" type="i">
+      <range min="0" max="2000"/>
+      <default>24</default>
+      <summary>Pixels between the widget and the left or right edge</summary>
+    </key>
+    <key name="margin-y" type="i">
+      <range min="0" max="2000"/>
+      <default>24</default>
+      <summary>Pixels between the widget and the top or bottom edge</summary>
+    </key>
+    <key name="size" type="i">
+      <range min="50" max="300"/>
+      <default>100</default>
+      <summary>The size of the widget, in percent of the desktop's text size</summary>
+    </key>
+    <key name="run-tray" type="b">
+      <default>true</default>
+      <summary>Whether the widget runs credhop tray --no-icon while it is on</summary>
+    </key>
+    <key name="credhop-path" type="s">
+      <default>'credhop'</default>
+      <summary>The credhop the widget runs: a name to look up in the PATH of GNOME Shell, or a full path</summary>
+    </key>
+  </schema>
+</schemalist>

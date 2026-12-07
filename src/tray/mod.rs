@@ -8,6 +8,7 @@ mod icon;
 mod linux;
 mod schedule;
 mod view;
+mod widget;
 
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
@@ -25,34 +26,47 @@ use crate::provider::Tool;
 use crate::store::Store;
 use crate::time::format_rfc3339;
 #[cfg(target_os = "linux")]
-use linux::{Ui, UiEvent};
+use linux::{Ui, UiEvent, notify};
 use schedule::{Attempt, Candidate, Key, Schedule};
 use view::{AccountView, Alerts, Item, Notice, Shown, ToolView};
+use widget::WidgetFile;
 
 /// How often the tray reads the accounts and redraws.
 const TICK: Duration = Duration::from_secs(60);
 const NO_TRAY: &str =
     "no system tray is available; waiting (on GNOME, enable the AppIndicator extension)";
 const STOPPED: &str = "the tray icon stopped unexpectedly";
+const NO_RUNTIME_DIR: &str = "XDG_RUNTIME_DIR is not set; the desktop widget gets nothing to show";
 
 /// Shows the usage limits left of the accounts of `tool`, or of every tool,
-/// in the system tray until the user quits.
+/// in the system tray, or without `icon` only notifies, and writes what the
+/// desktop widget shows, until the user quits.
 pub fn run(
     ctx: &Ctx,
     http: &dyn Http,
     tool: Option<Tool>,
     interval: Duration,
     threshold: u8,
+    icon: bool,
 ) -> Result<()> {
     let tools = tools(ctx, tool)?;
     let _instance = lock_instance(&ctx.store)?;
     let (sender, events) = mpsc::channel();
-    let ui = Ui::spawn(sender)?;
+    let (ui, _idle) = if icon {
+        (Some(Ui::spawn(sender)?), None)
+    } else {
+        // Nothing sends without the icon; holding the sender makes every wait time out.
+        (None, Some(sender))
+    };
+    let mut file = WidgetFile::new(std::env::var_os("XDG_RUNTIME_DIR").as_deref());
+    if file.is_none() {
+        report(crate::unix_now()?, NO_RUNTIME_DIR);
+    }
     let mut monitor = Monitor::new(tools, interval, threshold);
     let mut waiting = false;
     loop {
         let now = crate::unix_now()?;
-        if ui.available() {
+        if ui.as_ref().is_none_or(Ui::available) {
             waiting = false;
             match monitor.tick(ctx, http, now) {
                 Ok(update) => {
@@ -60,11 +74,18 @@ pub fn run(
                         report(now, &format!("error: {error}"));
                     }
                     for notice in &update.notices {
-                        if let Err(e) = ui.notify(notice) {
+                        if let Err(e) = notify(notice) {
                             report(now, &format!("error: {e:#}"));
                         }
                     }
-                    ui.show(update.menu, update.value);
+                    if let Some(file) = &mut file
+                        && let Some(e) = file.write(&widget::model(&update.menu, now))
+                    {
+                        report(now, &format!("error: {e:#}"));
+                    }
+                    if let Some(ui) = &ui {
+                        ui.show(update.menu, update.value);
+                    }
                 }
                 Err(e) => report(now, &format!("error: {e:#}")),
             }
@@ -79,11 +100,18 @@ pub fn run(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => bail!(STOPPED),
         }
-        if ui.is_closed() {
+        if ui.as_ref().is_some_and(Ui::is_closed) {
             bail!(STOPPED);
         }
     }
-    ui.shutdown();
+    if let Some(file) = &file
+        && let Err(e) = file.remove()
+    {
+        report(crate::unix_now()?, &format!("error: {e:#}"));
+    }
+    if let Some(ui) = ui {
+        ui.shutdown();
+    }
     Ok(())
 }
 
@@ -392,6 +420,25 @@ mod tests {
         assert_eq!(requests.len(), 3);
         assert_eq!(requests[2].header("Authorization"), Some("Bearer a1"));
         assert_eq!(update.value, Some(77));
+    }
+
+    #[test]
+    fn a_tick_becomes_what_the_widget_shows() {
+        let (_home, ctx, http) = two_claude_accounts();
+        let mut monitor = Monitor::new(vec![Tool::Claude], INTERVAL, 10);
+
+        let update = monitor.tick(&ctx, &http, NOW).unwrap();
+
+        let model = widget::model(&update.menu, NOW);
+        assert_eq!(model["written_at"], NOW);
+        assert_eq!(
+            model["items"][2],
+            json!({"kind": "limit", "window": "5h", "left": 50, "level": "high", "resets_in": "1h0m"})
+        );
+        assert_eq!(
+            model["items"][4],
+            json!({"kind": "note", "text": "not checked yet"})
+        );
     }
 
     #[test]

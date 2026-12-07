@@ -129,6 +129,9 @@ enum Command {
         /// Notify when a usage limit of a logged-in account has this percentage or less left
         #[arg(long, value_name = "PERCENT", default_value_t = 10, value_parser = clap::value_parser!(u8).range(..=100))]
         threshold: u8,
+        /// Show no tray icon: only notify and write what the desktop widget shows
+        #[arg(long)]
+        no_icon: bool,
     },
     /// Print the shell completion script
     Completions {
@@ -204,7 +207,8 @@ fn main() -> Result<()> {
             tool,
             interval,
             threshold,
-        } => tray::run(&ctx, &Ureq::default(), tool, interval, threshold),
+            no_icon,
+        } => tray::run(&ctx, &Ureq::default(), tool, interval, threshold, !no_icon),
         Command::Completions { shell } => completion::write_registration(shell, &mut out),
     }
 }
@@ -457,7 +461,7 @@ mod tests {
         let cli = Cli::try_parse_from(["credhop", "tray"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Tray { tool: None, interval, threshold: 10 } if interval == Duration::from_secs(300)
+            Command::Tray { tool: None, interval, threshold: 10, no_icon: false } if interval == Duration::from_secs(300)
         ));
         let cli = Cli::try_parse_from([
             "credhop",
@@ -471,7 +475,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             cli.command,
-            Command::Tray { tool: Some(Tool::Codex), interval, threshold: 20 } if interval == Duration::from_secs(600)
+            Command::Tray { tool: Some(Tool::Codex), interval, threshold: 20, no_icon: false } if interval == Duration::from_secs(600)
         ));
         assert!(Cli::try_parse_from(["credhop", "tray", "--interval", "30s"]).is_err());
         assert!(Cli::try_parse_from(["credhop", "tray", "--interval", "1m"]).is_err());
@@ -481,6 +485,8 @@ mod tests {
             Command::Tray { interval, .. } if interval == Duration::from_secs(120)
         ));
         assert!(Cli::try_parse_from(["credhop", "tray", "--threshold", "101"]).is_err());
+        let cli = Cli::try_parse_from(["credhop", "tray", "--no-icon"]).unwrap();
+        assert!(matches!(cli.command, Command::Tray { no_icon: true, .. }));
     }
 
     #[cfg(not(feature = "tray"))]

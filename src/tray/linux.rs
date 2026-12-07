@@ -55,16 +55,6 @@ impl Ui {
         });
     }
 
-    pub fn notify(&self, notice: &Notice) -> Result<()> {
-        notify_rust::Notification::new()
-            .appname("credhop")
-            .summary(&notice.summary)
-            .body(&notice.body)
-            .show()
-            .map_err(|e| anyhow!("cannot show a notification: {e}"))?;
-        Ok(())
-    }
-
     /// Whether a tray host shows the icon.
     pub fn available(&self) -> bool {
         self.available.load(Ordering::Relaxed)
@@ -77,6 +67,17 @@ impl Ui {
     pub fn shutdown(self) {
         self.handle.shutdown().wait();
     }
+}
+
+/// Shows `notice` as a desktop notification; it needs no tray icon.
+pub fn notify(notice: &Notice) -> Result<()> {
+    notify_rust::Notification::new()
+        .appname("credhop")
+        .summary(&notice.summary)
+        .body(&notice.body)
+        .show()
+        .map_err(|e| anyhow!("cannot show a notification: {e}"))?;
+    Ok(())
 }
 
 /// What ksni shows.
@@ -154,7 +155,7 @@ fn menu_items<T>(menu: &[Item]) -> Vec<MenuItem<T>> {
                 ..Default::default()
             }
             .into(),
-            Item::Limit { label, left } => with_ring(label, Some(*left)),
+            Item::Limit { label, left, .. } => with_ring(label, Some(*left)),
             Item::Note(label) => with_ring(label, None),
             Item::Problem { headline, details } if details.is_empty() => with_ring(headline, None),
             Item::Problem { headline, details } => SubMenu {
@@ -220,6 +221,8 @@ mod tests {
             Item::Limit {
                 label: "    5h  77%".to_owned(),
                 left: 77,
+                window: "5h".to_owned(),
+                resets_in: None,
             },
             Item::Note("    not checked yet".to_owned()),
             Item::Problem {

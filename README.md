@@ -202,7 +202,8 @@ notification says so, once until the limit resets or recovers; set the
 percentage with `--threshold`.
 
 `credhop tray` runs until you choose Quit or press Ctrl-C, and only one runs
-at a time. To start it when you log in, create
+at a time. The [desktop widget](#desktop-widget-gnome) starts it by itself,
+without the icon. To start it when you log in, create
 `~/.config/autostart/credhop-tray.desktop`, with the full path to credhop if
 it is not on the `PATH` of your desktop session:
 
@@ -218,6 +219,9 @@ package `gnome-shell-extension-appindicator`, turned on in Extensions).
 KDE Plasma shows them as they are. Without a tray, `credhop tray` waits, and
 asks the servers nothing until one appears.
 
+`credhop tray --no-icon` shows no icon: it only notifies and writes what
+the desktop widget shows, needs no tray, and runs until Ctrl-C or SIGTERM.
+
 The servers limit how often the usage may be asked for, Claude's per IP
 address rather than per account. `credhop tray` asks about the accounts you
 are logged in to every 5 minutes (`--interval`, at least `2m`), the others
@@ -229,6 +233,51 @@ running them often while the tray runs.
 
 On GNOME, a profile name or account label with two or more `_` shows `__`
 from the second one on.
+
+## Desktop widget (GNOME)
+
+The GNOME Shell extension in `gnome-extension/` shows on the desktop, on top
+of the wallpaper and below every window, what `credhop tray` sees: every
+account, with a bar for each limit, the percentage left and the time until
+it resets, colored as in the tray. It needs GNOME Shell 51 and credhop built
+with the `tray` feature:
+
+```sh
+cargo install --path . --features tray
+```
+
+Install the extension from the repository, then log out and in again: GNOME
+on Wayland finds new extensions only at login.
+
+```sh
+gnome-extensions pack gnome-extension --force --out-dir /tmp
+gnome-extensions install --force /tmp/credhop@mikoim.github.io.shell-extension.zip
+# log out and in again
+gnome-extensions enable credhop@mikoim.github.io
+```
+
+Do the same after updating credhop. In the extension's preferences (the
+Extensions app, or `gnome-extensions prefs credhop@mikoim.github.io`),
+choose the corner of the primary monitor, the margins, and the text size, in
+percent of the desktop's: the bars and spacing grow with it.
+
+While it is on, the widget runs `credhop tray --no-icon`, also while the
+screen is locked, so that you need not start the tray yourself. The tray
+writes what the widget shows to `$XDG_RUNTIME_DIR/credhop/widget.json` once
+a minute; the widget itself asks no server and reads no credentials. If
+credhop is not on the `PATH` of GNOME Shell, give its full path in the
+preferences. When the tray stops, the widget shows why and starts it again a
+minute later; what the tray prints goes to the journal.
+
+To run `credhop tray` yourself instead, for example with its icon, turn off
+"Run credhop tray" in the preferences. The widget shows what any
+`credhop tray` writes. When none is running, the widget says so. When the
+tray stops writing, because it was killed or, with the icon, waits for a
+tray, the widget dims after 3 minutes and shows when the data was written.
+
+The widget draws itself in a part of GNOME Shell that is not meant for
+extensions, so a later GNOME may break it. It then shows nothing and logs an
+error to the journal.
 
 ## JSON output
 

@@ -1,0 +1,9 @@
+{
+  "uuid": "credhop@mikoim.github.io",
+  "name": "credhop",
+  "description": "Shows on the desktop how much of the usage limits of Claude Code, Codex and the Antigravity CLI is left, as credhop tray reports it. Runs credhop tray without its icon.",
+  "shell-version": ["51"],
+  "session-modes": ["user", "unlock-dialog"],
+  "settings-schema": "org.gnome.shell.extensions.credhop",
+  "url": "https://github.com/mikoim/credhop"
+}

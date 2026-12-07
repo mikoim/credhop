@@ -29,3 +29,8 @@ jobs:
         run: cargo clippy --all-targets --locked --features tray -- -D warnings
       - if: runner.os == 'Linux'
         run: cargo test --locked --features tray -- --nocapture
+      - if: runner.os == 'Linux'
+        name: The desktop widget's settings schema compiles
+        run: |
+          sudo apt-get install -y --no-install-recommends libglib2.0-bin
+          glib-compile-schemas --strict --dry-run gnome-extension/schemas

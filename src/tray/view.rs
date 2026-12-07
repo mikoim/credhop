@@ -55,6 +55,10 @@ pub enum Item {
     Limit {
         label: String,
         left: u8,
+        /// The label of the window, such as `5h`, for the desktop widget.
+        window: String,
+        /// The time until the window resets, for the desktop widget.
+        resets_in: Option<String>,
     },
     /// A line with a grey ring.
     Note(String),
@@ -163,17 +167,20 @@ fn account_details(account: &AccountView, width: usize, now: i64) -> Vec<Item> {
 /// `    5h  ████████████████░░░░  77%  ·  2h13m`, the label padded to `width`.
 fn limit(window: &Window, width: usize, now: i64) -> Item {
     let left = left_percent(window);
+    let resets_in = resets_in(window, now);
     let mut label = format!(
         "{INDENT}{:<width$}  {} {left:>3}%",
         window.label,
         bar(left, BAR_CELLS, '█', '░')
     );
-    if let Some(resets_in) = resets_in(window, now) {
+    if let Some(resets_in) = &resets_in {
         label.push_str(&format!("  ·  {resets_in}"));
     }
     Item::Limit {
         label,
         left: left as u8,
+        window: window.label.clone(),
+        resets_in,
     }
 }
 
@@ -370,11 +377,15 @@ mod tests {
                 },
                 Item::Limit {
                     label: format!("    5h        {}  77%  ·  2h13m", bar20(16)),
-                    left: 77
+                    left: 77,
+                    window: "5h".to_owned(),
+                    resets_in: Some("2h13m".to_owned()),
                 },
                 Item::Limit {
                     label: format!("    7d Fable  {}  59%  ·  3d4h", bar20(12)),
-                    left: 59
+                    left: 59,
+                    window: "7d Fable".to_owned(),
+                    resets_in: Some("3d4h".to_owned()),
                 },
                 Item::Account {
                     label: "personal · bob@example.com".to_owned(),
@@ -382,7 +393,9 @@ mod tests {
                 },
                 Item::Limit {
                     label: format!("    5h        {} 100%", bar20(20)),
-                    left: 100
+                    left: 100,
+                    window: "5h".to_owned(),
+                    resets_in: None,
                 },
                 Item::Account {
                     label: "team_b".to_owned(),
@@ -432,7 +445,9 @@ mod tests {
                 },
                 Item::Limit {
                     label: format!("    5h  {}  90%  ·  4h2m", bar20(18)),
-                    left: 90
+                    left: 90,
+                    window: "5h".to_owned(),
+                    resets_in: Some("4h2m".to_owned()),
                 },
                 Item::Account {
                     label: "work · dave@example.com · as of 1m ago".to_owned(),
