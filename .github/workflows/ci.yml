@@ -19,11 +19,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked -- --nocapture
-      - name: Default build has no desktop dependencies
+      # zbus is in it, for the Secret Service where agy keeps its login.
+      - name: Default build has no tray dependencies
         if: runner.os == 'Linux'
         run: |
           cargo tree -e normal --locked --prefix none > "$RUNNER_TEMP/deps.txt"
-          ! grep -E '^(ksni|notify-rust|zbus) ' "$RUNNER_TEMP/deps.txt"
+          ! grep -E '^(ksni|notify-rust) ' "$RUNNER_TEMP/deps.txt"
       - if: runner.os == 'Linux'
         run: cargo clippy --all-targets --locked --features tray -- -D warnings
       - if: runner.os == 'Linux'

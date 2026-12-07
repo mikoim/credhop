@@ -289,6 +289,7 @@ mod tests {
             home: home.path().to_path_buf(),
             agy: AgyConfig {
                 file_storage: true,
+                keyring: None,
                 api: false,
                 version: agy_version,
                 client: agy_client,

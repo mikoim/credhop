@@ -1,6 +1,7 @@
-//! Antigravity CLI (agy) provider. With `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`
-//! set, agy keeps its login in `~/.gemini/antigravity-cli/antigravity-oauth-token`;
-//! otherwise it uses the OS keyring, which credhop does not support.
+//! Antigravity CLI (agy) provider. agy keeps its login in the OS keyring,
+//! or in `~/.gemini/antigravity-cli/antigravity-oauth-token` with
+//! `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` set or where there is no keyring.
+//! credhop supports the keyring on Linux only.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::fsutil::{create_private_dir, read_json, remove_file_if_exists, write_private_json};
 use crate::http::{Http, host};
+use crate::keyring::Keyring;
+#[cfg(target_os = "linux")]
+use crate::keyring::SecretService;
 use crate::lock::Locks;
 use crate::provider::{EXPIRY_MARGIN_SECS, Provider};
 use crate::time::{format_rfc3339, parse_rfc3339};
@@ -28,14 +32,23 @@ pub const API_OFF: &str =
 
 /// Why switching agy may have no effect.
 pub const KEYRING_WARNING: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE is not set, so agy keeps \
-    its login in the OS keyring, which credhop does not switch. Set it to 1 and sign in to \
-    agy again.";
+    its login in the OS keyring, which credhop switches only on Linux. Set it to 1 and sign \
+    in to agy again.";
+
+/// The keyring entry agy keeps its login in, with zalando/go-keyring.
+#[cfg(target_os = "linux")]
+const KEYRING: Option<&dyn Keyring> = Some(&SecretService::new("gemini", "antigravity"));
+#[cfg(not(target_os = "linux"))]
+const KEYRING: Option<&dyn Keyring> = None;
 
 /// What credhop takes from the environment for agy.
 #[derive(Clone, Copy)]
 pub struct AgyConfig {
-    /// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is set: agy keeps its login in the file credhop switches.
+    /// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is set: agy keeps its login in its token file.
     pub file_storage: bool,
+    /// The keyring entry agy keeps its login in otherwise; None where credhop
+    /// does not support the keyring.
+    pub keyring: Option<&'static dyn Keyring>,
     /// `CREDHOP_AGY_API=1`: credhop may call Google's servers as agy.
     pub api: bool,
     /// The version of the installed agy, which the User-Agent names.
@@ -48,10 +61,16 @@ impl AgyConfig {
     pub fn from_env() -> Self {
         Self {
             file_storage: is_set(std::env::var_os("AGY_CLI_FORCE_FILE_TOKEN_STORAGE")),
+            keyring: KEYRING,
             api: allows_api(std::env::var_os("CREDHOP_AGY_API")),
             version: installed_version,
             client: client_from_env,
         }
+    }
+
+    /// Whether credhop can switch where agy keeps its login.
+    pub fn switchable(&self) -> bool {
+        self.file_storage || self.keyring.is_some()
     }
 }
 
@@ -129,6 +148,12 @@ pub struct Agy {
     config: AgyConfig,
 }
 
+/// Where agy keeps its login.
+enum Storage {
+    File,
+    Keyring(&'static dyn Keyring),
+}
+
 impl Agy {
     pub fn new(home: &Path, config: AgyConfig) -> Self {
         Self {
@@ -139,6 +164,21 @@ impl Agy {
 
     fn token_path(&self) -> PathBuf {
         self.dir.join("antigravity-oauth-token")
+    }
+
+    fn storage(&self) -> Result<Storage> {
+        match self.config.keyring {
+            // Like agy, use the file where there is no keyring.
+            Some(keyring)
+                if !self.config.file_storage
+                    && keyring
+                        .available()
+                        .context("failed to reach the OS keyring")? =>
+            {
+                Ok(Storage::Keyring(keyring))
+            }
+            _ => Ok(Storage::File),
+        }
     }
 
     /// Fails unless the user allowed credhop to call Google's servers as agy.
@@ -152,20 +192,44 @@ impl Agy {
 
 impl Provider for Agy {
     fn read_live(&self) -> Result<Option<Value>> {
-        read_json(&self.token_path())
+        let keyring = match self.storage()? {
+            Storage::File => return read_json(&self.token_path()),
+            Storage::Keyring(keyring) => keyring,
+        };
+        let Some(text) = keyring
+            .get()
+            .context("failed to read the login of agy from the OS keyring")?
+        else {
+            return Ok(None);
+        };
+        let value = serde_json::from_str(&text)
+            .context("invalid JSON in the login of agy in the OS keyring")?;
+        Ok(Some(value))
     }
 
     fn write_live(&self, snapshot: &Value) -> Result<()> {
-        create_private_dir(&self.dir)?;
-        write_private_json(&self.token_path(), snapshot)
+        match self.storage()? {
+            Storage::File => {
+                create_private_dir(&self.dir)?;
+                write_private_json(&self.token_path(), snapshot)
+            }
+            Storage::Keyring(keyring) => keyring
+                .set(&snapshot.to_string())
+                .context("failed to write the login of agy to the OS keyring"),
+        }
     }
 
     fn clear_live(&self) -> Result<()> {
-        remove_file_if_exists(&self.token_path())
+        match self.storage()? {
+            Storage::File => remove_file_if_exists(&self.token_path()),
+            Storage::Keyring(keyring) => keyring
+                .delete()
+                .context("failed to delete the login of agy from the OS keyring"),
+        }
     }
 
     fn lock_live(&self) -> Result<Locks> {
-        // agy takes no lock while it reads or writes its token file.
+        // agy takes no lock while it reads or writes its login.
         Ok(Locks::default())
     }
 
@@ -326,6 +390,7 @@ fn short_group_name(name: &str) -> &str {
 mod tests {
     use super::*;
     use crate::http::fake::{FakeHttp, Payload};
+    use crate::keyring::fake::FakeKeyring;
     use crate::usage::Window;
     use tempfile::tempdir;
 
@@ -346,10 +411,27 @@ mod tests {
     fn config(api: bool) -> AgyConfig {
         AgyConfig {
             file_storage: true,
+            keyring: None,
             api,
             version: agy_version,
             client: agy_client,
         }
+    }
+
+    /// An Agy that keeps its login in `keyring` unless `file_storage`.
+    fn agy_with_keyring(home: &Path, file_storage: bool, keyring: &'static FakeKeyring) -> Agy {
+        Agy::new(
+            home,
+            AgyConfig {
+                file_storage,
+                keyring: Some(keyring),
+                ..config(true)
+            },
+        )
+    }
+
+    fn token_file_path(home: &Path) -> PathBuf {
+        home.join(".gemini/antigravity-cli/antigravity-oauth-token")
     }
 
     /// An Agy whose API is allowed.
@@ -381,6 +463,86 @@ mod tests {
         agy.write_live(&token_file()).unwrap();
 
         assert_eq!(agy.read_live().unwrap(), Some(token_file()));
+    }
+
+    #[test]
+    fn keyring_round_trip_leaves_the_token_file_alone() {
+        let home = tempdir().unwrap();
+        let keyring = FakeKeyring::new();
+        let agy = agy_with_keyring(home.path(), false, keyring);
+        assert!(agy.read_live().unwrap().is_none());
+
+        agy.write_live(&token_file()).unwrap();
+
+        assert_eq!(keyring.secret(), Some(token_file().to_string()));
+        assert_eq!(agy.read_live().unwrap(), Some(token_file()));
+        assert!(!home.path().join(".gemini").exists());
+        agy.clear_live().unwrap();
+        agy.clear_live().unwrap();
+        assert_eq!(keyring.secret(), None);
+        assert!(agy.read_live().unwrap().is_none());
+    }
+
+    #[test]
+    fn invalid_json_in_the_keyring_fails() {
+        let keyring = FakeKeyring::new();
+        keyring.set("not json").unwrap();
+
+        let err = agy_with_keyring(Path::new("/unused"), false, keyring)
+            .read_live()
+            .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "invalid JSON in the login of agy in the OS keyring"
+        );
+    }
+
+    #[test]
+    fn forced_file_storage_ignores_the_keyring() {
+        let home = tempdir().unwrap();
+        let keyring = FakeKeyring::new();
+        keyring.set(&token_file().to_string()).unwrap();
+        let agy = agy_with_keyring(home.path(), true, keyring);
+        assert!(agy.read_live().unwrap().is_none());
+
+        let mut bob = token_file();
+        bob["id_token_email"] = json!("bob@gmail.com");
+        agy.write_live(&bob).unwrap();
+
+        assert!(token_file_path(home.path()).exists());
+        assert_eq!(agy.read_live().unwrap(), Some(bob));
+        assert_eq!(keyring.secret(), Some(token_file().to_string()));
+        agy.clear_live().unwrap();
+        assert!(!token_file_path(home.path()).exists());
+        assert_eq!(keyring.secret(), Some(token_file().to_string()));
+    }
+
+    #[test]
+    fn without_a_keyring_the_token_file_is_used() {
+        let home = tempdir().unwrap();
+        let agy = agy_with_keyring(home.path(), false, FakeKeyring::unavailable());
+
+        agy.write_live(&token_file()).unwrap();
+
+        assert!(token_file_path(home.path()).exists());
+        assert_eq!(agy.read_live().unwrap(), Some(token_file()));
+        agy.clear_live().unwrap();
+        assert!(!token_file_path(home.path()).exists());
+    }
+
+    #[test]
+    fn switchable_with_the_token_file_or_a_keyring() {
+        let keyring: &'static dyn Keyring = FakeKeyring::new();
+        let with = |file_storage, keyring| AgyConfig {
+            file_storage,
+            keyring,
+            ..config(true)
+        };
+
+        assert!(with(true, None).switchable());
+        assert!(with(false, Some(keyring)).switchable());
+        assert!(!with(false, None).switchable());
     }
 
     #[cfg(unix)]

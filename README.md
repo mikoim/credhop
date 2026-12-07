@@ -25,7 +25,7 @@ credhop save claude work
 codex login     # log in as your personal account
 credhop save codex personal
 
-agy             # sign in (see "Antigravity CLI" below first)
+agy             # sign in (see "Antigravity CLI" below)
 credhop save agy home
 ```
 
@@ -85,23 +85,26 @@ claude                       # run /login as another account
 credhop save claude team
 ```
 
-`credhop logout` only deletes local files; it does not revoke the tokens.
+`credhop logout` only deletes the local credentials; it does not revoke the
+tokens.
 
 ## Antigravity CLI
 
-agy keeps its login in the OS keyring unless `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`
-is set; then it uses `~/.gemini/antigravity-cli/antigravity-oauth-token`,
-the only place credhop switches. Set it wherever you run agy, for example in
-your shell profile, then sign in to agy again:
+agy keeps its login in the OS keyring; on Linux, that is the Secret Service
+(such as GNOME Keyring), in an entry labeled
+`Password for 'antigravity' on 'gemini'`. credhop switches that entry. If
+the keyring is locked, credhop asks to unlock it, as agy does.
 
-```sh
-export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
-agy                          # sign in
-credhop save agy home
-```
+With `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` set, agy uses
+`~/.gemini/antigravity-cli/antigravity-oauth-token` instead. On Linux it
+also uses that file where there is no D-Bus session bus, such as in a
+container. credhop follows the same rules, so run it with the environment
+you run agy with.
 
-Until it is set, `save`, `use` and `logout` warn that switching agy has no
-effect.
+On Windows, credhop switches only the token file. Set
+`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` wherever you run agy, then sign in to
+agy again. Until it is set, `save`, `use` and `logout` warn that switching
+agy has no effect.
 
 `usage` and `auto` are off for agy until you set `CREDHOP_AGY_API=1`. While
 they are off, `credhop usage` leaves agy out, and `credhop usage agy` and
@@ -300,7 +303,7 @@ position being completed.
 |---|---|
 | Claude Code | `~/.claude/.credentials.json` and the `oauthAccount` key of `~/.claude.json` |
 | Codex | `~/.codex/auth.json` |
-| Antigravity CLI | `~/.gemini/antigravity-cli/antigravity-oauth-token` |
+| Antigravity CLI | the Secret Service entry `Password for 'antigravity' on 'gemini'` (Linux), or `~/.gemini/antigravity-cli/antigravity-oauth-token` (see [Antigravity CLI](#antigravity-cli)) |
 
 On Windows, `~` is `%USERPROFILE%`.
 
@@ -324,7 +327,7 @@ seconds for a tool to finish:
 |---|---|
 | Claude Code | `~/.claude/.oauth_refresh.lock`, `~/.claude.lock` and `~/.claude.json.lock` (directories) |
 | Codex | `~/.codex/auth.lock` (taken by Codex 0.166 and later) |
-| Antigravity CLI | none: agy takes no lock on its token file |
+| Antigravity CLI | none: agy takes no lock on its login |
 
 If the live tokens are those of one saved account but the account info next
 to them is another's, `save`, `use` and `logout` stop and say how to restore
@@ -349,15 +352,18 @@ have expired, start the tool once.
   daemon that keeps running after the TUI exits. After switching Codex, run
   `codex app-server daemon stop` and restart running Codex sessions; the TUI
   starts the daemon again.
-- A running agy may keep its old tokens and write them back to its token
-  file when it refreshes them, undoing the switch. Restart running agy
-  sessions after switching.
+- A running agy may keep its old tokens and write them back when it
+  refreshes them, undoing the switch. Restart running agy sessions after
+  switching.
 - On Windows, switching fails while a running tool has a credential file open.
 - `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are not supported.
 - For Codex, only the default `cli_auth_credentials_store = "file"` is
   supported; credentials kept in the OS keyring are not found.
-- For agy, only the token file (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE`) is
-  supported, not the OS keyring. agy support has been tried on Linux only.
+- For agy, the OS keyring is supported on Linux only. agy may also fall
+  back to its token file by itself, for example for an hour after the
+  keyring timed out, while credhop keeps switching the keyring; set
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` to keep both on the file. agy support
+  has been tried on Linux only, with the oo7 Secret Service.
 - credhop replaces files atomically, so a symlinked `~/.claude.json`,
   `~/.claude/.credentials.json`, `~/.codex/auth.json` or
   `~/.gemini/antigravity-cli/antigravity-oauth-token` becomes a regular file.

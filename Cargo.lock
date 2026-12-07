@@ -352,6 +352,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+ "zbus",
 ]
 
 [[package]]

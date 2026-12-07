@@ -7,6 +7,7 @@ mod commands;
 mod completion;
 mod fsutil;
 mod http;
+mod keyring;
 mod lock;
 mod provider;
 mod store;

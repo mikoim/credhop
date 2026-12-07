@@ -94,9 +94,10 @@ impl Ctx {
         tool != Tool::Agy || self.agy.api
     }
 
-    /// Warns, for agy, that switching has no effect while agy uses the OS keyring.
+    /// Warns, for agy, that switching has no effect while agy uses an OS
+    /// keyring credhop does not support.
     fn warn_about_agy_storage(&self, tool: Tool, out: &mut dyn Write) -> Result<()> {
-        if tool == Tool::Agy && !self.agy.file_storage {
+        if tool == Tool::Agy && !self.agy.switchable() {
             writeln!(out, "Warning: {KEYRING_WARNING}")?;
         }
         Ok(())
@@ -975,6 +976,8 @@ pub fn auto_step(
 mod tests {
     use super::*;
     use crate::agy::OAuthClient;
+    use crate::keyring::Keyring;
+    use crate::keyring::fake::FakeKeyring;
     use serde_json::json;
     use std::fs;
     use tempfile::TempDir;
@@ -997,6 +1000,7 @@ mod tests {
             home: home.path().to_path_buf(),
             agy: AgyConfig {
                 file_storage: true,
+                keyring: None,
                 api: false,
                 version: agy_version,
                 client: agy_client,
@@ -1028,7 +1032,13 @@ mod tests {
     fn login_agy(ctx: &Ctx, user: &str, token: &str, expires_at: i64) {
         let dir = ctx.home.join(".gemini/antigravity-cli");
         fs::create_dir_all(&dir).unwrap();
-        let file = json!({
+        let file = agy_login(user, token, expires_at);
+        fs::write(dir.join("antigravity-oauth-token"), file.to_string()).unwrap();
+    }
+
+    /// The login of `user` as agy keeps it, in its token file or in the keyring.
+    fn agy_login(user: &str, token: &str, expires_at: i64) -> Value {
+        json!({
             "token": {
                 "access_token": token,
                 "token_type": "Bearer",
@@ -1038,8 +1048,7 @@ mod tests {
             },
             "auth_method": "consumer",
             "id_token_email": format!("{user}@gmail.com"),
-        });
-        fs::write(dir.join("antigravity-oauth-token"), file.to_string()).unwrap();
+        })
     }
 
     /// Pairs the live Claude tokens with the account of `user`, as Claude Code
@@ -1303,8 +1312,8 @@ mod tests {
         login_agy(&ctx, "alice", "a1", NOW + 3600);
         login_claude(&ctx, "bob", "b1");
         let warning = "Warning: AGY_CLI_FORCE_FILE_TOKEN_STORAGE is not set, so agy keeps its \
-            login in the OS keyring, which credhop does not switch. Set it to 1 and sign in \
-            to agy again.\n";
+            login in the OS keyring, which credhop switches only on Linux. Set it to 1 and \
+            sign in to agy again.\n";
 
         let saved = output(|out| save(&ctx, Tool::Agy, "work", false, out));
         let switched = output(|out| use_profile(&ctx, Tool::Agy, "work", false, NOW, out));
@@ -1318,6 +1327,33 @@ mod tests {
         assert!(switched.starts_with(warning), "{switched}");
         assert!(logged_out.starts_with(warning), "{logged_out}");
         assert!(!claude.contains("Warning"), "{claude}");
+    }
+
+    #[test]
+    fn agy_commands_switch_the_login_in_the_keyring() {
+        let (_home, mut ctx) = setup();
+        let keyring = FakeKeyring::new();
+        ctx.agy.file_storage = false;
+        ctx.agy.keyring = Some(keyring);
+        let alice = agy_login("alice", "a1", NOW + 3600);
+        keyring.set(&alice.to_string()).unwrap();
+        let saved = output(|out| save(&ctx, Tool::Agy, "work", false, out));
+        keyring
+            .set(&agy_login("bob", "b1", NOW + 3600).to_string())
+            .unwrap();
+        save(&ctx, Tool::Agy, "home", false, &mut Vec::new()).unwrap();
+
+        let switched = output(|out| use_profile(&ctx, Tool::Agy, "work", false, NOW, out));
+
+        assert_eq!(saved, "Saved agy profile 'work' (alice@gmail.com)\n");
+        assert_eq!(
+            switched,
+            "Switched agy to 'work' (alice@gmail.com). To apply, restart running agy sessions.\n"
+        );
+        assert_eq!(keyring.secret(), Some(alice.to_string()));
+        logout(&ctx, Tool::Agy, false, &mut Vec::new()).unwrap();
+        assert_eq!(keyring.secret(), None);
+        assert!(!ctx.home.join(".gemini").exists());
     }
 
     #[test]
